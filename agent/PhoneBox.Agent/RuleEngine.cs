@@ -84,9 +84,12 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         await Task.Delay(3000, ct); // let the monitors take their first readings
         while (!ct.IsCancellationRequested)
         {
+            var cfg = config.Get();
+            var hasActiveRules = _states.Count > 0 || cfg.Rules.Any(r => r.Enabled);
             try { Evaluate(); }
             catch (Exception ex) { log.LogWarning("rules: {Msg}", ex.Message); }
-            await Task.Delay(1000, ct);
+            var delayMs = !hasActiveRules ? 5_000 : (cfg.StatusBar.LowResourceIdle ? 2_000 : 1_000);
+            await Task.Delay(delayMs, ct);
         }
     }
 

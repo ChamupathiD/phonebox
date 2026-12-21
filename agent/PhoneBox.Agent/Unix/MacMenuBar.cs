@@ -223,15 +223,15 @@ internal static class MacMenuBar
                         lastStatsAt = now;
                         PushStats(ctrl, system, config, adb);
                     }
-                    // Refresh dropdown menu items lazily (every 5 s when awake, or immediately on popover/menu open).
-                    if (!asleep && now - lastMenuAt >= 5_000)
+                    // Refresh dropdown menu items lazily (every 15 s when awake, or immediately on popover open).
+                    if (!asleep && now - lastMenuAt >= 15_000)
                     {
                         lastMenuAt = now;
                         Refresh(items, shown, failed);
                     }
 
                     // Sleep efficiently until the next UI refresh or immediately upon any macOS event / shutdown wake.
-                    var waitSec = asleep ? 5.0 : Math.Clamp(statsEveryMs / 1000.0, 0.5, 5.0);
+                    var waitSec = asleep ? 10.0 : Math.Clamp(statsEveryMs / 1000.0, 1.0, 15.0);
                     var until = Send(Cls("NSDate"), Sel("dateWithTimeIntervalSinceNow:"), waitSec);
                     var ev = SendEvent(app, Sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), ulong.MaxValue, until, mode, 1);
                     if (ev != IntPtr.Zero) Send(app, Sel("sendEvent:"), ev);
@@ -255,10 +255,10 @@ internal static class MacMenuBar
 
     internal static int ComputeUiRefreshMs(bool displayAsleep, bool popoverOpen, StatusBarConfig? barCfg)
     {
-        if (displayAsleep) return 5_000;
-        if (popoverOpen) return 1_000;
-        if (barCfg?.AnyMetricShown == false) return 5_000;
-        return Math.Clamp(barCfg?.IntervalSec ?? 2, 1, 10) * 1000;
+        if (displayAsleep) return 10_000;
+        if (popoverOpen) return 2_000;
+        if (barCfg?.AnyMetricShown == false) return 10_000;
+        return Math.Clamp(barCfg?.IntervalSec ?? 4, 1, 15) * 1000;
     }
 
     private static void PushStats(IntPtr ctrl, SystemMonitor? system, ConfigStore? config, AdbReverse? adb)

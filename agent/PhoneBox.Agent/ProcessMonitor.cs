@@ -72,7 +72,23 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
         return _appGroups;
     }
 
-    private void Touch() => Interlocked.Exchange(ref _lastRequest, Environment.TickCount64);
+    private readonly SemaphoreSlim _wake = new(0, 1);
+
+    private void Touch()
+    {
+        var wasIdle = Environment.TickCount64 - Interlocked.Read(ref _lastRequest) >= 15_000;
+        Interlocked.Exchange(ref _lastRequest, Environment.TickCount64);
+        if (wasIdle && _wake.CurrentCount == 0)
+        {
+            try { _wake.Release(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { }
+        }
+    }
+
+    public override void Dispose()
+    {
+        _wake.Dispose();
+        base.Dispose();
+    }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -87,7 +103,7 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
                     Sample();
                 }
                 catch (Exception ex) { log.LogDebug("process sampling: {Msg}", ex.Message); }
-                await Task.Delay(2000, ct);
+                await Task.Delay(3000, ct);
             }
             else
             {
@@ -101,7 +117,8 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
                     _args.Clear();
                     _appOf.Clear();
                 }
-                await Task.Delay(250, ct); // wake up quickly once requests arrive
+                // Sleep cleanly without 250 ms polling; Touch() wakes immediately when a Processes page opens.
+                await _wake.WaitAsync(30_000, ct);
             }
         }
     }

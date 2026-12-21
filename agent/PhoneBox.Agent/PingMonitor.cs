@@ -28,7 +28,8 @@ public sealed class PingMonitor(ConfigStore? config = null) : BackgroundService
         using var ping = new Ping();
         while (!ct.IsCancellationRequested)
         {
-            var host = CurrentHost();
+            var cur = config?.Get();
+            var host = cur is null ? DefaultHost : cur.Ping.Host;
             if (host != _host)
             {
                 // a new target (or none): the average and the loss must not mix two hosts
@@ -36,8 +37,12 @@ public sealed class PingMonitor(ConfigStore? config = null) : BackgroundService
                 _samples.Clear();
                 _snap = null;
             }
-            if (!string.IsNullOrEmpty(host)) Sample(await PingOnce(ping, host), host);
-            await Task.Delay(5000, ct);
+            var lowRes = cur?.StatusBar.LowResourceIdle != false;
+            var wanted = cur is null
+                || cur.Rules.Any(r => r.Enabled && r.Uses("ping-above"))
+                || cur.Widgets(enabledPagesOnly: true).Any(w => w.Type is "stat" or "chart" or "meters" or "html" or "clock");
+            if (!string.IsNullOrEmpty(host) && (wanted || !lowRes)) Sample(await PingOnce(ping, host), host);
+            await Task.Delay(lowRes ? 15_000 : 5_000, ct);
         }
     }
 

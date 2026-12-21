@@ -110,7 +110,7 @@ public sealed class MacStatusBarTests
         Assert.Equal(1, low.StatusBar.IntervalSec);
 
         var high = ConfigStore.Normalize(JsonSerializer.Deserialize<AgentConfig>("""{ "statusBar": { "intervalSec": 99 } }""", ConfigStore.ReadOpts)!);
-        Assert.Equal(10, high.StatusBar.IntervalSec);
+        Assert.Equal(15, high.StatusBar.IntervalSec);
 
         var defaults = ConfigStore.Normalize(new AgentConfig());
         Assert.True(defaults.StatusBar.Enabled);
@@ -118,7 +118,7 @@ public sealed class MacStatusBarTests
         Assert.True(defaults.StatusBar.ShowDisk);
         Assert.True(defaults.StatusBar.ShowMemory);
         Assert.True(defaults.StatusBar.ShowCpu);
-        Assert.Equal(2, defaults.StatusBar.IntervalSec);
+        Assert.Equal(4, defaults.StatusBar.IntervalSec);
         Assert.True(defaults.StatusBar.LowResourceIdle);
     }
 
@@ -133,31 +133,33 @@ public sealed class MacStatusBarTests
             var sb = doc.RootElement.GetProperty("statusBar");
             Assert.True(sb.GetProperty("enabled").GetBoolean());
             Assert.True(sb.GetProperty("lowResourceIdle").GetBoolean());
-            Assert.Equal(2, sb.GetProperty("intervalSec").GetInt32());
+            Assert.Equal(4, sb.GetProperty("intervalSec").GetInt32());
+            Assert.True(doc.RootElement.GetProperty("display").GetProperty("aodWhenDisconnected").GetBoolean());
         }
     }
 
     [Fact]
     public void AdaptiveSamplingThrottlesWhenIdleAndDisplayAsleep()
     {
-        var cfg = new StatusBarConfig { Enabled = true, IntervalSec = 2, LowResourceIdle = true };
+        var cfg = new StatusBarConfig { Enabled = true, IntervalSec = 4, LowResourceIdle = true };
 
-        // Active phone panel always gets 1s cadence
-        Assert.Equal(1000, SystemMonitor.ComputeSampleDelayMs(panelReading: true, statusBarActive: true, displayAsleep: false, cfg));
-        Assert.Equal(1000, SystemMonitor.ComputeSampleDelayMs(panelReading: true, statusBarActive: false, displayAsleep: true, cfg));
+        // Under low-resource mode, active phone panel and menu bar share the calm configured IntervalSec (4s)
+        Assert.Equal(4000, SystemMonitor.ComputeSampleDelayMs(panelReading: true, statusBarActive: true, displayAsleep: false, cfg));
+        Assert.Equal(4000, SystemMonitor.ComputeSampleDelayMs(panelReading: false, statusBarActive: true, displayAsleep: false, cfg));
 
-        // Only menu bar active uses configured IntervalSec (2s)
-        Assert.Equal(2000, SystemMonitor.ComputeSampleDelayMs(panelReading: false, statusBarActive: true, displayAsleep: false, cfg));
+        // Display asleep + no phone reading drops to 15s
+        Assert.Equal(15_000, SystemMonitor.ComputeSampleDelayMs(panelReading: false, statusBarActive: true, displayAsleep: true, cfg));
 
-        // Display asleep + no phone reading drops to 10s
-        Assert.Equal(10_000, SystemMonitor.ComputeSampleDelayMs(panelReading: false, statusBarActive: true, displayAsleep: true, cfg));
+        // Neither phone nor menu bar active uses calm 10s cadence
+        Assert.Equal(10_000, SystemMonitor.ComputeSampleDelayMs(panelReading: false, statusBarActive: false, displayAsleep: false, cfg));
 
-        // Neither phone nor menu bar active uses calm 5s cadence
-        Assert.Equal(5000, SystemMonitor.ComputeSampleDelayMs(panelReading: false, statusBarActive: false, displayAsleep: false, cfg));
+        // Heavy GPU/SMC sensors scale to 2x IntervalSec (min 8s) under low-resource mode
+        Assert.Equal(8000, SystemMonitor.ComputeSensorDelayMs(cfg));
 
-        // Opting out of LowResourceIdle keeps 1s cadence
+        // Opting out of LowResourceIdle restores fast 1s / 2s cadence
         var optOut = new StatusBarConfig { Enabled = true, IntervalSec = 5, LowResourceIdle = false };
         Assert.Equal(1000, SystemMonitor.ComputeSampleDelayMs(panelReading: false, statusBarActive: false, displayAsleep: true, optOut));
+        Assert.Equal(2000, SystemMonitor.ComputeSensorDelayMs(optOut));
     }
 
     [Fact]
@@ -202,11 +204,11 @@ public sealed class MacStatusBarTests
     [Fact]
     public void MacMenuBarUiRefreshSlowsDownWhenIdleOrAsleep()
     {
-        var cfg = new StatusBarConfig { Enabled = true, IntervalSec = 3 };
-        Assert.Equal(5000, MacMenuBar.ComputeUiRefreshMs(displayAsleep: true, popoverOpen: true, cfg));
-        Assert.Equal(1000, MacMenuBar.ComputeUiRefreshMs(displayAsleep: false, popoverOpen: true, cfg));
-        Assert.Equal(3000, MacMenuBar.ComputeUiRefreshMs(displayAsleep: false, popoverOpen: false, cfg));
-        Assert.Equal(5000, MacMenuBar.ComputeUiRefreshMs(displayAsleep: false, popoverOpen: false, new StatusBarConfig { Enabled = false }));
+        var cfg = new StatusBarConfig { Enabled = true, IntervalSec = 4 };
+        Assert.Equal(10_000, MacMenuBar.ComputeUiRefreshMs(displayAsleep: true, popoverOpen: true, cfg));
+        Assert.Equal(2_000, MacMenuBar.ComputeUiRefreshMs(displayAsleep: false, popoverOpen: true, cfg));
+        Assert.Equal(4_000, MacMenuBar.ComputeUiRefreshMs(displayAsleep: false, popoverOpen: false, cfg));
+        Assert.Equal(10_000, MacMenuBar.ComputeUiRefreshMs(displayAsleep: false, popoverOpen: false, new StatusBarConfig { Enabled = false }));
     }
 #endif
 }

@@ -177,10 +177,11 @@ public sealed class MqttConnection(ConfigStore config, ILogger<MqttConnection> l
     {
         try
         {
-            for (var left = time; left > TimeSpan.Zero; left -= TimeSpan.FromMilliseconds(500))
+            var step = config.Get().Mqtt.Enabled ? TimeSpan.FromMilliseconds(500) : TimeSpan.FromSeconds(5);
+            for (var left = time; left > TimeSpan.Zero; left -= step)
             {
                 if (signature is not null && Signature(config.Get().Mqtt) != signature) return true;
-                await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+                await Task.Delay(left < step ? left : step, ct);
             }
         }
         catch (OperationCanceledException) { }

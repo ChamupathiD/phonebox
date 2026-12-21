@@ -3,6 +3,7 @@
 window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData || {}, {
   "en": {
     "strings": {
+      "s.display.aodWhenDisconnected": "Automatically switch to StandBy AOD mode when disconnected (returns to PC view automatically on Wi-Fi reconnect)",
       "s.display.blackoutWhenUnreachable": "AMOLED pure-black screen when disconnected (keeps app awake and auto-reconnecting until exited)",
       "s.display.blackoutDelay": "Seconds before AMOLED blackout",
       "s.display.blackoutWhenLocked": "Also black out when this computer is locked or its display sleeps (Wi-Fi and USB)",
@@ -22,7 +23,7 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.statusBar.showDisk": "SSD usage (%)",
       "s.statusBar.showMemory": "Memory usage (%)",
       "s.statusBar.showCpu": "CPU usage (%)",
-      "s.statusBar.intervalSec": "Menu bar refresh interval when idle (seconds)",
+      "s.statusBar.intervalSec": "Stats refresh interval (seconds, higher uses less CPU)",
       "s.statusBar.lowResourceIdle": "Low-resource idle mode (pause GPU/SMC polling and slow background sampling when no phone is connected or the display is asleep)"
     }
   }

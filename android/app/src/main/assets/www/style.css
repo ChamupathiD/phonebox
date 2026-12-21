@@ -3959,6 +3959,14 @@ body:not([data-theme="white"]):not([data-theme="umber"]):not([data-theme="slate"
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .085), 0 8px 24px rgba(0, 0, 0, .28);
   transition: border-color .28s var(--spring), background-color .28s var(--spring), box-shadow .28s var(--spring);
 }
+/* GPU scroll isolation: each page paints independently without full-screen scroll invalidation */
+.page {
+  contain: layout style paint;
+}
+#pager {
+  -webkit-overflow-scrolling: touch;
+}
+
 body[data-theme="amoled"]:not(.e-ink) {
   --bg: #000000;
   --card-alpha: .048;
@@ -3967,7 +3975,7 @@ body[data-theme="amoled"]:not(.e-ink) {
 body[data-theme="amoled"]:not(.e-ink) .card {
   background-color: #060709;
   background-image: linear-gradient(160deg, rgba(255, 255, 255, .065) 0%, rgba(255, 255, 255, .016) 50%, rgba(0, 0, 0, .18) 100%);
-  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, .20), 0 12px 32px rgba(0, 0, 0, .82);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
 }
 /* Apple StandBy pure-black AMOLED hero typography, luminous coral date, and Night StandBy red mode */
 body[data-theme="amoled"]:not(.e-ink) .w-clock .clock {
@@ -4064,15 +4072,13 @@ body.no-shadows .card { box-shadow: none !important; }
   transform: scale(.86);
 }
 
-/* Frosted Liquid Glass floating chrome: page title pill, dots capsule, toasts, and overlays */
+/* Smoked Liquid Glass floating chrome: zero backdrop-filter over the scrolling pager so Android GPUs stay locked at 60 FPS */
 #ptitle {
-  background: linear-gradient(160deg, rgba(255, 255, 255, .15), rgba(255, 255, 255, .05));
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, .24);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, .46), inset 0 1px 0.5px rgba(255, 255, 255, .38), inset 0 -1px 0 rgba(255, 255, 255, .1);
+  background: linear-gradient(160deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04)), rgba(10, 12, 16, .92);
+  border: 1px solid rgba(255, 255, 255, .20);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32), inset 0 -1px 0 rgba(255, 255, 255, .08);
   transform: translate(-50%, -10px) scale(.96);
-  transition: opacity .28s ease, transform .36s var(--spring);
+  transition: opacity .24s ease, transform .3s var(--spring);
 }
 #ptitle.on {
   transform: translate(-50%, 0) scale(1);
@@ -4080,30 +4086,24 @@ body.no-shadows .card { box-shadow: none !important; }
 body:not([data-theme="white"]):not(.e-ink) #dots:not(.pagebar) {
   bottom: 4px;
   padding: 1px 8px 1px 5px;
-  background: linear-gradient(160deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, .18);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .32);
+  background: linear-gradient(160deg, rgba(255, 255, 255, .11), rgba(255, 255, 255, .03)), rgba(10, 12, 16, .88);
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26);
 }
 body:not([data-theme="white"]):not(.e-ink) :is(#navCard, #navChip, .toast, .session-panel) {
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  border-color: rgba(255, 255, 255, .22);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, .52), inset 0 1px 0 rgba(255, 255, 255, .3);
+  border-color: rgba(255, 255, 255, .20);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .26);
 }
 #navCard, #navChip, .toast {
-  transition: opacity .3s ease, transform .42s var(--spring);
+  transition: opacity .26s ease, transform .34s var(--spring);
 }
 @keyframes pb-ov-in {
   from { opacity: 0; transform: scale(.97); }
   to   { opacity: 1; transform: scale(1); }
 }
 #overview:not([hidden]) {
-  background: radial-gradient(60% 60% at 50% 10%, rgba(56, 189, 248, .12), transparent 70%), rgba(4, 6, 10, .92);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  animation: pb-ov-in 260ms var(--spring) both;
+  background: rgba(4, 6, 10, .96);
+  animation: pb-ov-in 220ms var(--spring) both;
 }
 body:not([data-theme="white"]):not(.e-ink) .ov-tile {
   background: linear-gradient(155deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, .03));

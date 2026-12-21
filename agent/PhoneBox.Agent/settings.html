@@ -1379,6 +1379,7 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <label class="check"><input type="checkbox" data-bind="display.nightWhenDark"> <span data-i18n="s.display.nightWhenDark">Show the night screen whenever the room is dark</span></label>
         <label class="check"><input type="checkbox" data-bind="display.nightWhenUnreachable"> <span data-i18n="s.display.nightWhenUnreachable">Show the night screen when the computer is unreachable</span></label>
         <div class="field" style="max-width:420px"><label data-i18n="s.display.unreachableNightDelay">Minutes before the night screen comes on</label><input type="number" min="1" max="30" data-bind="display.unreachableNightDelayMin" data-type="int"></div>
+        <label class="check"><input type="checkbox" data-bind="display.aodWhenDisconnected"> <span data-i18n="s.display.aodWhenDisconnected">Automatically switch to StandBy AOD mode when disconnected (returns to PC view automatically on Wi-Fi reconnect)</span></label>
         <label class="check"><input type="checkbox" data-bind="display.blackoutWhenUnreachable"> <span data-i18n="s.display.blackoutWhenUnreachable">AMOLED pure-black screen when disconnected (keeps app awake and auto-reconnecting until exited)</span></label>
         <div class="field" style="max-width:420px"><label data-i18n="s.display.blackoutDelay">Seconds before AMOLED blackout</label><input type="number" min="3" max="300" data-bind="display.blackoutDelaySec" data-type="int"></div>
         <label class="check"><input type="checkbox" data-bind="display.blackoutWhenLocked"> <span data-i18n="s.display.blackoutWhenLocked">Also black out when this computer is locked or its display sleeps (Wi-Fi and USB)</span></label>
@@ -1597,7 +1598,7 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
           <label class="check"><input type="checkbox" data-bind="statusBar.showDisk"> <span data-i18n="s.statusBar.showDisk">SSD usage (%)</span></label>
           <label class="check"><input type="checkbox" data-bind="statusBar.showMemory"> <span data-i18n="s.statusBar.showMemory">Memory usage (%)</span></label>
           <label class="check"><input type="checkbox" data-bind="statusBar.showCpu"> <span data-i18n="s.statusBar.showCpu">CPU usage (%)</span></label>
-          <div class="field" style="max-width:320px;margin:8px 0 10px"><label for="statusBarIntervalSec" data-i18n="s.statusBar.intervalSec">Menu bar refresh interval when idle (seconds)</label><input id="statusBarIntervalSec" type="number" min="1" max="10" data-bind="statusBar.intervalSec" data-type="int"></div>
+          <div class="field" style="max-width:320px;margin:8px 0 10px"><label for="statusBarIntervalSec" data-i18n="s.statusBar.intervalSec">Stats refresh interval (seconds, higher uses less CPU)</label><input id="statusBarIntervalSec" type="number" min="1" max="15" data-bind="statusBar.intervalSec" data-type="int"></div>
         </div>
         <div class="row" style="margin-bottom:4px"><label class="switch"><input type="checkbox" data-bind="statusBar.lowResourceIdle" aria-labelledby="statusBarLowResLabel"><span></span></label> <span id="statusBarLowResLabel" data-i18n="s.statusBar.lowResourceIdle">Low-resource idle mode (pause GPU/SMC polling and slow background sampling when no phone is connected or the display is asleep)</span></div>
       </div>
@@ -9019,12 +9020,13 @@ function fillDefaults() {
   cfg.codexBar ??= { providers: DEFAULT_PROVIDERS, rotate: true, pageSize: 2, rotateInterval: 8 }; cfg.codexBar.extraCodexHomes ??= [];
   for (const [k, v] of Object.entries({ language: 'auto', hour12: false, idleReturnSec: 90, switchCountdownSec: 3, touchGraceSec: 20, minDwellSec: 15, holdMaxMin: 30, keepAwake: true, openOnConnect: true,
     finishVibrationPattern: 'default', finishVibrationStrength: 'default',
-    showSeconds: true, newYearShow: true, weekStart: 'monday', vibrate: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', finishSound: false, approvalSound: false, notifySound: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, artTint: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, blackoutWhenUnreachable: false, blackoutDelaySec: 10, blackoutWhenLocked: false, proximityWake: true, orientation: 'landscape', tabletRows: false, phoneCardEdit: false, theme: 'default', accent: '#2dd4bf' })) cfg.display[k] ??= v;
+    showSeconds: true, newYearShow: true, weekStart: 'monday', vibrate: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', finishSound: false, approvalSound: false, notifySound: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, artTint: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, aodWhenDisconnected: false, blackoutWhenUnreachable: false, blackoutDelaySec: 10, blackoutWhenLocked: false, proximityWake: true, orientation: 'landscape', tabletRows: false, phoneCardEdit: false, theme: 'default', accent: '#2dd4bf' })) cfg.display[k] ??= v;
+  cfg.display.aodWhenDisconnected = cfg.display.aodWhenDisconnected === true;
   cfg.display.blackoutWhenUnreachable = cfg.display.blackoutWhenUnreachable === true;
   cfg.display.blackoutWhenLocked = cfg.display.blackoutWhenLocked === true;
   cfg.display.minimizeButton = cfg.display.minimizeButton === true; // the agent reads only a real true, so the box must not show a stored "true" text as on
   cfg.bridge ??= { clipboard: false, notifications: false, copyCodes: false };
-  cfg.statusBar = { enabled: true, showNetwork: true, showDisk: true, showMemory: true, showCpu: true, intervalSec: 2, lowResourceIdle: true, ...cfg.statusBar };
+  cfg.statusBar = { enabled: true, showNetwork: true, showDisk: true, showMemory: true, showCpu: true, intervalSec: 4, lowResourceIdle: true, ...cfg.statusBar };
   cfg.charge ??= { enabled: false, min: 50, max: 80, method: 'ha' };
   cfg.steam ??= { enabled: false };
   cfg.slack ??= { enabled: false };

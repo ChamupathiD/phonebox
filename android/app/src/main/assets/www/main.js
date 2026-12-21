@@ -3744,57 +3744,11 @@ export function ringSettle() {
 
 let rotAt = Date.now(); // when automatic rotation last counted from (its own step or any page change)
 let pageJumping = false, pageJumpGen = 0, pageJumpTarget = -1, pageJumpOut = null;   // a fade/zoom jump (below) is running
-let slideRaf = 0;
-let enterTimer = 0;
+let scrollWorkTimer = 0;
 /** Where relative navigation counts from: the page a running jump is heading to, else the page showing. */
 const navBase = () => pageJumpTarget >= 0 ? pageJumpTarget : curPage;
-/** Stops any programmatic smooth glide immediately (e.g. when a finger touches the pager). */
-function cancelSmoothSlide() {
-  if (!slideRaf) return;
-  cancelAnimationFrame(slideRaf);
-  slideRaf = 0;
-  pager.style.scrollSnapType = '';
-}
-/** Fluid quartic ease-out horizontal scroll between pages on the GPU scroll layer. */
-function smoothSlideTo(targetLeft, durationMs = 520) {
-  cancelSmoothSlide();
-  const startLeft = pager.scrollLeft;
-  const delta = targetLeft - startLeft;
-  if (Math.abs(delta) < 1) {
-    pager.scrollLeft = targetLeft;
-    onScroll();
-    ringSettle();
-    return;
-  }
-  pager.style.scrollSnapType = 'none';
-  const t0 = performance.now();
-  const step = (now) => {
-    const t = Math.min(1, (now - t0) / durationMs);
-    const ease = 1 - Math.pow(1 - t, 4);
-    pager.scrollLeft = startLeft + delta * ease;
-    if (t < 1) {
-      slideRaf = requestAnimationFrame(step);
-    } else {
-      slideRaf = 0;
-      pager.scrollLeft = targetLeft;
-      onScroll();
-      clearTimeout(snapTimer);
-      snapTimer = setTimeout(() => { pager.style.scrollSnapType = ''; ringSettle(); }, 80);
-    }
-  };
-  slideRaf = requestAnimationFrame(step);
-}
-/** Triggers a subtle staggered card micro-spring entrance on the newly active page. */
-function triggerPageEnter(sec) {
-  if (!sec || scrollBehavior() !== 'smooth') return;
-  clearTimeout(enterTimer);
-  for (const child of pager.children) child.classList.remove('page-enter');
-  sec.classList.add('page-enter');
-  enterTimer = setTimeout(() => sec.classList.remove('page-enter'), 680);
-}
-/** Drops a pending fade/zoom jump or smooth slide: its animation is cancelled and its landing invalidated. */
+/** Drops a pending fade/zoom jump: its out-animation is cancelled and its landing invalidated by generation. */
 function cancelPageJump() {
-  cancelSmoothSlide();
   pageJumpGen++;
   pageJumping = false;
   pageJumpTarget = -1;
@@ -3864,7 +3818,8 @@ export function goPage(i, instant = false, raw = false, auto = false) {
     whenDone(out, swap);
     return;
   }
-  if (!instant && scrollBehavior() === 'smooth') { cancelPageJump(); smoothSlideTo(slotOf(i) * pageWidth(), auto ? 620 : 480); return; }
+  // Use Chromium's native GPU compositor scroll animation (zero main-thread scrollLeft jitter on Android WebView).
+  if (!instant && scrollBehavior() === 'smooth') { cancelPageJump(); pager.scrollTo({ left: slotOf(i) * pageWidth(), behavior: 'smooth' }); return; }
   cancelPageJump();
   jump();
 }
@@ -4245,8 +4200,19 @@ export function flashTitle() {
 
 export function onScroll() {
   ringSettle();
-  const p = subOpen >= 0 ? subOpen : Math.min(mainCount - 1, pageAt(Math.round(pager.scrollLeft / pageWidth())));
-  if (p === curPage) return;
+  const pw = pageWidth();
+  const exactSlot = pager.scrollLeft / pw;
+  const p = subOpen >= 0 ? subOpen : Math.min(mainCount - 1, pageAt(Math.round(exactSlot)));
+  const settled = subOpen >= 0 || Math.abs(exactSlot - Math.round(exactSlot)) < 0.02;
+  if (p === curPage) {
+    // When the scroll finishes settling after an earlier midpoint flip, run deferred page work cleanly.
+    if (settled && scrollWorkTimer) {
+      clearTimeout(scrollWorkTimer);
+      scrollWorkTimer = 0;
+      finishPageActivation();
+    }
+    return;
+  }
   const prev = curPage;
   // Pages stay mounted beside one another. Close fullscreen and release its video only when another page lands.
   if (prev >= 0) leaveFullscreenPage(pager.children[prev], pager.children[p]);
@@ -4259,11 +4225,20 @@ export function onScroll() {
   rotAt = Date.now(); // a reached page, however it was reached, restarts the rotation interval
   if (prev >= 0 && pagePaused) setPagePaused(false, { feedback: false, resume: false });
   updateDots();
+  if (sheet) closeSheet();
+  // Defer widget re-renders, media/procs fetches, and title pill until the scroll settles so the compositor stays locked at 60 FPS.
+  clearTimeout(scrollWorkTimer);
+  if (settled || prev < 0) {
+    scrollWorkTimer = 0;
+    finishPageActivation();
+  } else {
+    scrollWorkTimer = setTimeout(() => { scrollWorkTimer = 0; finishPageActivation(); }, 200);
+  }
+}
+function finishPageActivation() {
   flashTitle();
   setActive();
-  if (prev >= 0 && p !== prev) triggerPageEnter(pager.children[p]);
   syncArtTint(); // a page may have its own album art tint
-  if (sheet) closeSheet();
   if (pageOf('procs')) loadProcs();
   watchMedia(true);
 }
@@ -5135,7 +5110,7 @@ function showAodExit() {
 // AOD's weather line needs a place: without one it is neither shown nor asked for (PRIVACY.md).
 function aodWeatherWanted() {
   const w = cfg.weather;
-  return aodOn && !!w?.city && Number.isFinite(w.lat) && Number.isFinite(w.lon);
+  return (aodOn || autoAodOn) && !!w?.city && Number.isFinite(w.lat) && Number.isFinite(w.lon);
 }
 
 // The weather line under the night clock, only in AOD and only with a place set; no forecast, no line (never an error).
@@ -5243,6 +5218,7 @@ $('torch')?.addEventListener('click', () => setTorch(false));
 document.addEventListener('visibilitychange', () => { if (document.hidden) setTorch(false); });
 let unreachableSince = 0;
 let disconnectedSince = 0;
+export let autoAodOn = false;
 export let amoledBlackoutOn = false;
 let amoledReason = '';
 let amoledPeeking = false;
@@ -5349,13 +5325,58 @@ export function setAmoledBlackout(on, reason = '') {
   applyBrightness(true);
 }
 
+export function setAutoAod(on) {
+  const next = !!on && !PREVIEW;
+  if (next === autoAodOn) return;
+  autoAodOn = next;
+  document.body.classList.toggle('auto-aod', next);
+  document.body.classList.toggle('aod', aodOn || autoAodOn);
+  clearTimeout(aodExitTimer);
+  if ($('nAodExit')) $('nAodExit').hidden = true;
+  if (next) {
+    closeOverview();
+    if (sheet) closeSheet();
+    wakeUntil = 0;
+    setNight(true);
+    renderAodWeather();
+    loadWeather();
+    // Keep fast Wi-Fi reconnect & Bonjour/mDNS discovery active while displaying pure-black StandBy AOD.
+    try { bridge?.setAmoledBlackout?.(true); } catch (_) {}
+  } else {
+    if (!amoledBlackoutOn) {
+      try { bridge?.setAmoledBlackout?.(false); } catch (_) {}
+    }
+    // Automatically return to the PC connected view once the Mac/server is back online.
+    if (!aodOn && nightOn) {
+      wakeUntil = 0;
+      setNight(false);
+    }
+  }
+  applyBrightness(true);
+}
+
 export function reconcileAmoledBlackout() {
-  if (PREVIEW) { setAmoledBlackout(false); return; }
+  if (PREVIEW) { setAmoledBlackout(false); setAutoAod(false); return; }
   const d = cfg.display || {};
-  const lockedBlackout = d.blackoutWhenLocked === true && online === true && D.state?.sessionLocked === true;
   const delaySec = Math.max(3, Math.min(300, Math.floor(+d.blackoutDelaySec || 10)));
-  const offlineBlackout = d.blackoutWhenUnreachable === true && online === false
-    && disconnectedSince > 0 && Date.now() - disconnectedSince >= delaySec * 1000;
+  const offlineReady = online === false && disconnectedSince > 0
+    && Date.now() - disconnectedSince >= delaySec * 1000;
+  const lockedBlackout = d.blackoutWhenLocked === true && online === true && D.state?.sessionLocked === true;
+
+  if (d.aodWhenDisconnected === true) {
+    if (offlineReady) {
+      setAmoledBlackout(false);
+      setAutoAod(true);
+      return;
+    }
+    setAutoAod(false);
+    if (lockedBlackout) setAmoledBlackout(true, 'locked');
+    else setAmoledBlackout(false);
+    return;
+  }
+
+  setAutoAod(false);
+  const offlineBlackout = d.blackoutWhenUnreachable === true && offlineReady;
   if (lockedBlackout) setAmoledBlackout(true, 'locked');
   else if (offlineBlackout) setAmoledBlackout(true, 'offline');
   else setAmoledBlackout(false);
@@ -5391,6 +5412,7 @@ bindHoldToExit($('amoledExit'), () => bridge?.exitApp?.());
 bindHoldToExit($('ovExit'), () => { closeOverview(); bridge?.exitApp?.(); });
 window.onMdnsHostFound = () => {
   pollFails = 0;
+  try { bridge?.reconnectNow?.(); } catch (_) {}
   if (!streaming()) poll();
 };
 
@@ -5404,7 +5426,7 @@ function reconcileUnreachableNight(now = new Date()) {
   const dark = darkRoom && cfg.display?.nightWhenDark === true;
   // a running rule can hold the night screen up (its "night" action): the agent's active list carries ids only, so match them against cfg.rules
   const ruleNight = (D.state?.rules || []).some((id) => (cfg.rules || []).some((r) => r.id === id && r.then === 'night'));
-  setNight(aodOn ? Date.now() > wakeUntil
+  setNight((aodOn || autoAodOn) ? Date.now() > wakeUntil
     : (isNight(now) || dark || unreachable || ruleNight) && Date.now() > wakeUntil && !isTouching());
 }
 /**
@@ -5430,7 +5452,7 @@ export function applyBrightness(force = false) {
   let v = -1; // the phone's own setting
   if (torchOn === 'screen') v = 1;
   else if (amoledBlackoutOn) v = amoledPeeking ? 0.12 : 0.01;
-  else if (nightOn) v = cfg.night?.brightness ?? 0.02;
+  else if (nightOn) v = autoAodOn && !isNight(new Date()) ? Math.max(cfg.night?.brightness ?? 0.02, 0.07) : (cfg.night?.brightness ?? 0.02);
   else if (cfg.display?.autoBrightness && lux != null) v = luxToBrightness(lux);
   if (!force && lastBrightness != null && v >= 0 && lastBrightness >= 0 && Math.abs(v - lastBrightness) < 0.04) return;
   lastBrightness = v;
@@ -5577,7 +5599,7 @@ export function tick() {
   const now = new Date();
   showNightClock(now);
   $('nDate').textContent = now.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
-  if (aodOn && nightOn) renderAodWeather();
+  if ((aodOn || autoAodOn) && nightOn) renderAodWeather();
   const nowMs = now.getTime();
   const touching = isTouching(nowMs);
   if (touching) { lastTouch = lastUserTouch = nowMs; extendWake(nowMs); }
@@ -5599,7 +5621,7 @@ export function tick() {
   applyPageBar();
   if (!nightOn && !amoledBlackoutOn) { emit('tick'); updatePhotoBg(); }
   // AOD can stay up for hours: a timer or Pomodoro set before it must still go off (alarmWake lights the screen)
-  else if (aodOn && !amoledBlackoutOn) emit('tick', true);
+  else if ((aodOn || autoAodOn) && !amoledBlackoutOn) emit('tick', true);
   setTimeout(tick, 1000 - (Date.now() % 1000) + 5);
 }
 

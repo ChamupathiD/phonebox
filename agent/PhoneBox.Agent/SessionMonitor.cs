@@ -327,7 +327,12 @@ public sealed partial class SessionMonitor(ILogger<SessionMonitor> log, ConfigSt
             _pub = new(list, extraDirs, sources, watchWsl);
             ClaudeTranscript.Trim(list.Where(s => s.Tool == "claude").Select(s => s.Id["claude:".Length..]), config?.Get().Claude.ShareConversation ?? false);
             KiroTranscript.Trim(list.Where(s => s.Tool == "kiro").Select(s => s.Id["kiro:".Length..]), config?.Get().Kiro.ShareConversation ?? false);
-            await Task.Delay(2000, ct);
+            var lowRes = cfg?.StatusBar.LowResourceIdle != false;
+            var sessionsWanted = cfg is null
+                || cfg.Widgets(enabledPagesOnly: true).Any(w => w.Type is "sessions" or "hermes-office")
+                || cfg.Rules.Any(r => r.Enabled && (r.Uses("session-ended") || r.Uses("session-waiting") || r.Uses("session-busy")));
+            var delayMs = !sessionsWanted ? 15_000 : (lowRes ? 5_000 : 2_000);
+            await Task.Delay(delayMs, ct);
         }
     }
 

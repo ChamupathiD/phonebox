@@ -27,12 +27,13 @@ public sealed class PrivacyMonitor(ILogger<PrivacyMonitor> log, ConfigStore? con
         {
             try
             {
-                var (wantMic, wantCamera) = config is null ? (true, true) : Wanted(config.Get());
+                var curCfg = config?.Get();
+                var (wantMic, wantCamera) = curCfg is null ? (true, true) : Wanted(curCfg);
                 if (!wantMic && !wantCamera)
                 {
                     _snap = null;
                     lastLog = null;
-                    await Task.Delay(2000, ct);
+                    await Task.Delay(curCfg?.StatusBar.LowResourceIdle != false ? 10_000 : 2_000, ct);
                     continue;
                 }
                 var (mic, cam) = Read(wantMic, wantCamera);
@@ -41,7 +42,7 @@ public sealed class PrivacyMonitor(ILogger<PrivacyMonitor> log, ConfigStore? con
                 if (line != lastLog) { if (lastLog is not null) log.LogInformation("{State}", line); lastLog = line; }
             }
             catch (Exception ex) { log.LogDebug("privacy: {Msg}", ex.Message); }
-            await Task.Delay(2000, ct);
+            await Task.Delay(config?.Get().StatusBar.LowResourceIdle != false ? 4_000 : 2_000, ct);
         }
     }
 

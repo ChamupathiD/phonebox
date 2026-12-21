@@ -41,6 +41,13 @@ public sealed partial class BatteryMonitor(ILogger<BatteryMonitor> log, ConfigSt
 #endif
     private long _lastRequest = NoRequest;
     private long? _readAt;
+    private readonly SemaphoreSlim _wake = new(0, 1);
+
+    public override void Dispose()
+    {
+        _wake.Dispose();
+        base.Dispose();
+    }
 
     /// <summary>Corsair devices are asked only when Settings says so: reading them sends requests over USB.</summary>
     internal bool CorsairEnabled => config?.Get().Batteries.Corsair == true;
@@ -56,7 +63,11 @@ public sealed partial class BatteryMonitor(ILogger<BatteryMonitor> log, ConfigSt
 
     public IReadOnlyList<DeviceBattery> Snapshot()
     {
-        Interlocked.Exchange(ref _lastRequest, Environment.TickCount64);
+        var prev = Interlocked.Exchange(ref _lastRequest, Environment.TickCount64);
+        if ((prev == NoRequest || Environment.TickCount64 - prev >= 120_000) && _wake.CurrentCount == 0)
+        {
+            try { _wake.Release(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { }
+        }
 #if !WINDOWS
         if (OperatingSystem.IsLinux() && LinuxReceiversEnabled() && _linuxDevices is { Count: > 0 } receivers)
             return SortDevices(_devices.Concat(receivers));
@@ -216,7 +227,7 @@ public sealed partial class BatteryMonitor(ILogger<BatteryMonitor> log, ConfigSt
                 catch (Exception ex) { log.LogDebug("batteries: {Msg}", ex.Message); }
 #endif
             }
-            await Task.Delay(1000, ct);
+            await _wake.WaitAsync(wanted ? 5_000 : 15_000, ct);
         }
     }
 

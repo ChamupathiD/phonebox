@@ -128,17 +128,25 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
 
     /// <summary>
     /// Adaptive telemetry cadence for the single shared SystemMonitor loop:
-    /// 1 s while a phone panel is actively reading (or when LowResourceIdle is disabled),
-    /// 10 s when idle and the host display is asleep, StatusBar.IntervalSec (default 2 s) when only
-    /// the macOS menu bar is active, and 5 s when neither a phone nor the menu bar is consuming stats.
+    /// - When LowResourceIdle is off: 1 s fast telemetry
+    /// - When display is asleep and no phone is reading: 15 s
+    /// - When a phone panel OR the macOS menu bar is active: StatusBar.IntervalSec (default 4 s, 1–15 s)
+    /// - When neither a phone nor the menu bar is consuming stats: 10 s
     /// </summary>
     internal static int ComputeSampleDelayMs(bool panelReading, bool statusBarActive, bool displayAsleep, StatusBarConfig? statusBar)
     {
-        if (panelReading || statusBar?.LowResourceIdle == false) return 1000;
-        if (displayAsleep) return 10_000;
-        if (statusBarActive && statusBar?.AnyMetricShown != false)
-            return Math.Clamp(statusBar?.IntervalSec ?? 2, 1, 10) * 1000;
-        return 5_000;
+        if (statusBar?.LowResourceIdle == false) return 1000;
+        if (displayAsleep && !panelReading) return 15_000;
+        if (panelReading || (statusBarActive && statusBar?.AnyMetricShown != false))
+            return Math.Clamp(statusBar?.IntervalSec ?? 4, 1, 15) * 1000;
+        return 10_000;
+    }
+
+    /// <summary>Cadence for heavier kernel sensor loops (Apple GPU IOKit and SMC temperatures).</summary>
+    internal static int ComputeSensorDelayMs(StatusBarConfig? statusBar)
+    {
+        if (statusBar?.LowResourceIdle == false) return 2_000;
+        return Math.Max(8_000, Math.Clamp(statusBar?.IntervalSec ?? 4, 1, 15) * 2_000);
     }
 
     /// <summary>
@@ -226,7 +234,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             if (needNet) (down, up) = net.Sample(Chosen(), Stopwatch.GetTimestamp());
 
             var nowMs = Environment.TickCount64;
-            var diskEveryMs = panelReading || !lowRes ? 15_000L : 60_000L;
+            var diskEveryMs = !lowRes ? 15_000L : 60_000L;
             if (lastDiskRead == 0 || nowMs - lastDiskRead >= diskEveryMs)
             {
                 _disks = ReadDisks();
@@ -237,7 +245,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             if (needMem) lastMem = Memory();
             var (memUsed, memTotal) = lastMem;
 
-            var swapEveryMs = panelReading || !lowRes ? 1_000L : 30_000L;
+            var swapEveryMs = !lowRes ? 1_000L : 30_000L;
             if (lastSwapRead == 0 || nowMs - lastSwapRead >= swapEveryMs)
             {
                 lastSwap = Swap();
@@ -413,7 +421,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 _osGpus = null;
             }
             // nothing to read (no GPU driver, a VM): look again now and then
-            await WaitOrWakeAsync(_osGpus is { Count: > 0 } ? 2_000 : 60_000, ct);
+            await WaitOrWakeAsync(_osGpus is { Count: > 0 } ? ComputeSensorDelayMs(config?.Get().StatusBar) : 60_000, ct);
         }
     }
 
@@ -475,7 +483,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { log.LogDebug("apple-gpu: {Msg}", ex.Message); _osGpus = null; }
-            await WaitOrWakeAsync(2_000, ct);
+            await WaitOrWakeAsync(ComputeSensorDelayMs(config?.Get().StatusBar), ct);
         }
     }
 
@@ -493,7 +501,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             {
                 if (!ShouldSampleTempsNow(config?.Get(), PanelReading, IsDisplayAsleep()))
                 {
-                    await WaitOrWakeAsync(5_000, ct);
+                    await WaitOrWakeAsync(15_000, ct);
                     continue;
                 }
                 try
@@ -501,9 +509,9 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                     smc ??= AppleSmc.Open();
                     if (smc is null) { log.LogInformation("CPU temperature: no SMC temperature sensors on this Mac"); return; }
                     (_cpuTemp, _appleGpuTemp) = smc.Read();
-                    // each reading is a dozen SMC calls into the kernel: pause completely while no phone panel is
-                    // reading (unless a cpu-temp rule is active), and wake immediately on panel reconnect.
-                    await WaitOrWakeAsync(2_000, ct);
+                    // each reading is a dozen SMC calls into the kernel: slow down under low-resource mode,
+                    // pause completely while no phone panel is reading, and wake immediately on panel reconnect.
+                    await WaitOrWakeAsync(ComputeSensorDelayMs(config?.Get().StatusBar), ct);
                 }
                 catch (OperationCanceledException) { return; }
                 catch (Exception ex)

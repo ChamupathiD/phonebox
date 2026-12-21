@@ -221,7 +221,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
         while (!ct.IsCancellationRequested)
         {
             var cfg = config.Get().Discord;
-            if (!cfg.Enabled) { _snap = Empty(null); refusedFor = null; _declined.Clear(); failures = 0; await Task.Delay(2000, ct); continue; }
+            if (!cfg.Enabled) { _snap = Empty(null); refusedFor = null; _declined.Clear(); failures = 0; await Task.Delay(10_000, ct); continue; }
             // After a refused login, stay quiet (no new prompt, no new token request) until the client ID or secret change or Discord is switched off and on.
             if (refusedFor is { } refused && refused == (cfg.ClientId, cfg.ClientSecret)) { await Task.Delay(2000, ct); continue; }
             refusedFor = null;

@@ -97,17 +97,17 @@ body[data-theme="amoled"]:not(.has-wallpaper) .page.has-glass::before {
   display: none;
   background: #000000;
 }
-/* Apple StandBy smoked obsidian Liquid Glass on pure #000000 AMOLED black (pixels between cards stay physically off) */
+/* Apple StandBy smoked obsidian Liquid Glass on pure #000000 AMOLED black:
+   pixels between cards stay physically off, and outer black drop-shadows are omitted on #000 to keep mobile GPU scrolling locked at 60 FPS. */
 body[data-theme="amoled"]:not(.e-ink) .w.card[data-widget-surface="glass"]:not(.w-shortcuts, .w-processes, .w-quotas, .w-note, .w-image, .w-discord-bar, .bare-html) {
   background:
     radial-gradient(120% 70% at 16% -12%, rgba(255, 255, 255, calc(.13 * var(--tile-fill, 1))), transparent 55%),
     linear-gradient(155deg, rgba(255, 255, 255, calc(.085 * var(--tile-fill, 1))) 0%, rgba(255, 255, 255, calc(.022 * var(--tile-fill, 1))) 48%, rgba(255, 255, 255, calc(.042 * var(--tile-fill, 1))) 100%),
     #060709;
-  border-color: rgba(255, 255, 255, .15);
+  border-color: rgba(255, 255, 255, .16);
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, .86),
-    inset 0 1px 0.5px rgba(255, 255, 255, .30),
-    inset 0 -1px 0.5px rgba(255, 255, 255, .07),
+    inset 0 1px 0 rgba(255, 255, 255, .30),
+    inset 0 -1px 0 rgba(255, 255, 255, .07),
     inset 1px 0 0 rgba(255, 255, 255, .09);
 }
 body[data-theme="amoled"]:not(.e-ink) .w.card[data-widget-surface="glass"]:not(.w-shortcuts, .w-processes, .w-quotas, .w-note, .w-image, .w-discord-bar, .bare-html)::before {
@@ -121,8 +121,7 @@ body[data-theme="amoled"]:not(.e-ink) .w[data-widget-surface="glass"] :is(.proc,
     #060709;
   border-color: rgba(255, 255, 255, .14);
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, .78),
-    inset 0 1px 0.5px rgba(255, 255, 255, .24),
+    inset 0 1px 0 rgba(255, 255, 255, .24),
     inset 0 -1px 0 rgba(255, 255, 255, .06);
 }
 body[data-theme="white"]:not(.has-wallpaper) .page.has-glass::before {

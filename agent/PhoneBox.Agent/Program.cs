@@ -1643,14 +1643,17 @@ app.MapGet("/api/stream", async (HttpContext ctx, PushStore push, SessionMonitor
             }
             if (tickDue)
             {
-                if (tick++ % 2 == 0)
+                var cfg = configStore.Get();
+                if (tick++ % 3 == 0)
                 {
-                    var cfg = configStore.Get();
                     var work = WorkFeed.Build(sessions, gh, cfg.WorkBuddy, WorkBuddyHook.InstalledCached(), hermes: cfg.Hermes);
                     var json = JsonSerializer.Serialize(work, opts);
                     if (json != lastWork) { lastWork = json; await Send("work", work); }
                 }
-                next = (now / 1000 + 1) * 1000; // the next whole second, the same for every stream (see stateFrames)
+                // Under low-resource mode, space passive state ticks out (capped at 5 s to stay well inside Android's 8 s stream read timeout);
+                // instant events (media, shortcuts, lock/unlock, approvals) still arrive immediately via StateSignal.Poke().
+                var stepMs = cfg.StatusBar.LowResourceIdle ? Math.Clamp(cfg.StatusBar.IntervalSec, 1, 5) * 1000L : 1000L;
+                next = (now / stepMs + 1) * stepMs;
             }
             // spectrum frames for a visualizer on screen (SpectrumAnalyzer runs only while a panel asks for it). While
             // capture runs, every open stream gets them, also a second phone without a visualizer: the stream is opened

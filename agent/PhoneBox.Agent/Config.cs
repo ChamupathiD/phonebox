@@ -722,6 +722,9 @@ public sealed class DisplayConfig
     public bool NightWhenUnreachable { get; set; }
     /// <summary>Minutes to wait after the agent becomes unreachable before showing the night screen.</summary>
     public int UnreachableNightDelayMin { get; set; } = 5;
+    /// <summary>Automatically switch to pure-black StandBy Always-On Display (AOD) mode when disconnected, and return to the connected PC view once back on Wi-Fi.</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool AodWhenDisconnected { get; set; }
     /// <summary>AMOLED pure-black blackout (#000000, pixels off) when disconnected while keeping the app awake and auto-reconnecting until exited.</summary>
     [JsonConverter(typeof(OptInBoolJsonConverter))]
     public bool BlackoutWhenUnreachable { get; set; }
@@ -1299,8 +1302,8 @@ public sealed class StatusBarConfig
     public bool ShowMemory { get; set; } = true;
     /// <summary>Show CPU usage percentage in the menu bar.</summary>
     public bool ShowCpu { get; set; } = true;
-    /// <summary>Menu bar refresh interval in seconds when no phone panel is actively reading (1–10; default 2).</summary>
-    public int IntervalSec { get; set; } = 2;
+    /// <summary>Shared refresh interval in seconds for menu bar and low-resource telemetry (1–15; default 4).</summary>
+    public int IntervalSec { get; set; } = 4;
     /// <summary>Throttle GPU/SMC/disk/sampling loops when no phone panel is reading or the host display is asleep.</summary>
     public bool LowResourceIdle { get; set; } = true;
 
@@ -2463,7 +2466,7 @@ public sealed partial class ConfigStore(string path)
         c.Display.StandbyGraceSec = Math.Clamp(c.Display.StandbyGraceSec, 3, 600);
         c.Lan ??= new();
         c.StatusBar ??= new();
-        c.StatusBar.IntervalSec = Math.Clamp(c.StatusBar.IntervalSec, 1, 10);
+        c.StatusBar.IntervalSec = Math.Clamp(c.StatusBar.IntervalSec, 1, 15);
         c.WifiAdb ??= new();
         c.Usb ??= new();
         c.WindowsSession ??= new();
