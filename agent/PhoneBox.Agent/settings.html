@@ -1588,6 +1588,20 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <div class="row" style="margin-top:8px"><button class="btn sm" id="bridgeTest" onclick="bridgeTest()" data-i18n="s.bridge.test">Send a test notification</button></div>
       </div>
 
+      <div class="card" data-status="statusBar.enabled" data-area="device" id="statusBarCard">
+        <h3 data-i18n="s.statusBar.title">Menu bar stats &amp; efficiency</h3>
+        <p class="hint" style="margin:0 0 12px" data-i18n="s.statusBar.hint">Share one lightweight telemetry loop between the Android panel and the macOS menu bar (Network ↑/↓, SSD, MEM, CPU) with 15 quick macOS controls in a single app.</p>
+        <div id="macStatusBarOptions" style="display:none">
+          <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="statusBar.enabled" aria-labelledby="statusBarEnabledLabel"><span></span></label> <span id="statusBarEnabledLabel" data-i18n="s.statusBar.enabled">Show live stats in the macOS menu bar</span></div>
+          <label class="check"><input type="checkbox" data-bind="statusBar.showNetwork"> <span data-i18n="s.statusBar.showNetwork">Network speed (↑ / ↓)</span></label>
+          <label class="check"><input type="checkbox" data-bind="statusBar.showDisk"> <span data-i18n="s.statusBar.showDisk">SSD usage (%)</span></label>
+          <label class="check"><input type="checkbox" data-bind="statusBar.showMemory"> <span data-i18n="s.statusBar.showMemory">Memory usage (%)</span></label>
+          <label class="check"><input type="checkbox" data-bind="statusBar.showCpu"> <span data-i18n="s.statusBar.showCpu">CPU usage (%)</span></label>
+          <div class="field" style="max-width:320px;margin:8px 0 10px"><label for="statusBarIntervalSec" data-i18n="s.statusBar.intervalSec">Menu bar refresh interval when idle (seconds)</label><input id="statusBarIntervalSec" type="number" min="1" max="10" data-bind="statusBar.intervalSec" data-type="int"></div>
+        </div>
+        <div class="row" style="margin-bottom:4px"><label class="switch"><input type="checkbox" data-bind="statusBar.lowResourceIdle" aria-labelledby="statusBarLowResLabel"><span></span></label> <span id="statusBarLowResLabel" data-i18n="s.statusBar.lowResourceIdle">Low-resource idle mode (pause GPU/SMC polling and slow background sampling when no phone is connected or the display is asleep)</span></div>
+      </div>
+
       <div class="card" data-area="device" id="computerNotificationsCard" style="display:none">
         <h3 data-i18n="s.computerNotifications.title">Computer system notifications</h3>
         <p class="hint" style="margin:0 0 12px" data-i18n="s.computerNotifications.hint">Mirror the Linux desktop notifications from the applications you choose. The notifications are sent only to your paired phone over the PhoneBox link, shown for the session, and never stored on the phone. Turn on the switch below, then add the applications you want in the allow-list (one app name per line, exact match, case-insensitive).</p>
@@ -8897,6 +8911,7 @@ async function loadInfo() {
     $('followComputerLockOption').style.display = osName === 'macos' ? '' : 'none';
     $('followWindowsLockOption').style.display = osName === 'windows' ? '' : 'none';
     $('bridgeCard').style.display = osName === 'macos' ? '' : 'none';
+    if ($('macStatusBarOptions')) $('macStatusBarOptions').style.display = osName === 'macos' ? '' : 'none';
     $('calAddMac').style.display = $('calMacHint').style.display = osName === 'macos' ? '' : 'none';
     $('computerNotificationsCard').style.display = osName === 'linux' ? '' : 'none';
     refreshIndexStatus(); // the index offers only the settings this system has, so it follows those three lines
@@ -9008,6 +9023,8 @@ function fillDefaults() {
   cfg.display.blackoutWhenUnreachable = cfg.display.blackoutWhenUnreachable === true;
   cfg.display.blackoutWhenLocked = cfg.display.blackoutWhenLocked === true;
   cfg.display.minimizeButton = cfg.display.minimizeButton === true; // the agent reads only a real true, so the box must not show a stored "true" text as on
+  cfg.bridge ??= { clipboard: false, notifications: false, copyCodes: false };
+  cfg.statusBar = { enabled: true, showNetwork: true, showDisk: true, showMemory: true, showCpu: true, intervalSec: 2, lowResourceIdle: true, ...cfg.statusBar };
   cfg.charge ??= { enabled: false, min: 50, max: 80, method: 'ha' };
   cfg.steam ??= { enabled: false };
   cfg.slack ??= { enabled: false };

@@ -164,14 +164,21 @@ internal static class MacSessionLock
         finally { CFRelease(session); }
     }
 
+    /// <summary>True when macOS's main display is currently asleep (zero subprocesses; ~1µs CoreGraphics query).</summary>
+    public static bool IsDisplayAsleep()
+    {
+        if (!OperatingSystem.IsMacOS()) return false;
+        try { return CGDisplayIsAsleep(CGMainDisplayID()) != 0; }
+        catch { return false; }
+    }
+
     /// <summary>True when macOS is locked, switched off-console, or its main display is asleep.</summary>
     public static bool? IsLockedOrAsleep()
     {
         var locked = IsLocked();
         if (locked is null) return null;
         if (locked == true) return true;
-        try { return CGDisplayIsAsleep(CGMainDisplayID()) != 0; }
-        catch { return locked; }
+        return IsDisplayAsleep();
     }
 
     private static bool? GetBoolean(IntPtr dictionary, string name)

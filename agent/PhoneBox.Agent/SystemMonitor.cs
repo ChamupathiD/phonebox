@@ -70,13 +70,98 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
 
     // Environment.TickCount64 when a panel last read a sample; far enough back to read as "never" without overflowing
     private long _lastRead = long.MinValue / 2;
+    private volatile bool _statusBarActive;
+    private readonly object _wakeLock = new();
+    private CancellationTokenSource _wakeCts = new();
+
+    /// <summary>True while the macOS menu bar stats strip is running and reading snapshots.</summary>
+    internal bool StatusBarActive
+    {
+        get => _statusBarActive;
+        set
+        {
+            var prev = _statusBarActive;
+            _statusBarActive = value;
+            if (value && !prev) Wake();
+        }
+    }
+
+    /// <summary>Wakes any throttled idle sampling loops immediately (e.g. phone reconnected or display woke).</summary>
+    internal void Wake()
+    {
+        CancellationTokenSource prev;
+        lock (_wakeLock)
+        {
+            prev = _wakeCts;
+            _wakeCts = new CancellationTokenSource();
+        }
+        try { prev.Cancel(); } catch { }
+        finally { prev.Dispose(); }
+    }
+
+    private async Task WaitOrWakeAsync(int ms, CancellationToken ct)
+    {
+        CancellationToken wakeToken;
+        lock (_wakeLock) wakeToken = _wakeCts.Token;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, wakeToken);
+        try { await Task.Delay(ms, linked.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+    }
+
+    public override void Dispose()
+    {
+        lock (_wakeLock) { try { _wakeCts.Dispose(); } catch { } }
+        base.Dispose();
+    }
 
     /// <summary>The latest sample for a panel (the phone's state, the editor's live preview). Unlike <see cref="Snapshot"/>,
-    /// which the rules read, it counts as the GPU being read: nvidia-smi runs only while a panel reads it (#1474).</summary>
+    /// which the rules and menu bar read, it counts as the panel actively reading: GPU/SMC/1s telemetry wake immediately (#1474).</summary>
     public PcSnapshot? Read()
     {
+        var wasReading = PanelReading;
         Volatile.Write(ref _lastRead, Environment.TickCount64);
+        if (!wasReading) Wake();
         return _snap;
+    }
+
+    internal static bool IsDisplayAsleep() => OperatingSystem.IsMacOS() && MacSessionLock.IsDisplayAsleep();
+
+    /// <summary>
+    /// Adaptive telemetry cadence for the single shared SystemMonitor loop:
+    /// 1 s while a phone panel is actively reading (or when LowResourceIdle is disabled),
+    /// 10 s when idle and the host display is asleep, StatusBar.IntervalSec (default 2 s) when only
+    /// the macOS menu bar is active, and 5 s when neither a phone nor the menu bar is consuming stats.
+    /// </summary>
+    internal static int ComputeSampleDelayMs(bool panelReading, bool statusBarActive, bool displayAsleep, StatusBarConfig? statusBar)
+    {
+        if (panelReading || statusBar?.LowResourceIdle == false) return 1000;
+        if (displayAsleep) return 10_000;
+        if (statusBarActive && statusBar?.AnyMetricShown != false)
+            return Math.Clamp(statusBar?.IntervalSec ?? 2, 1, 10) * 1000;
+        return 5_000;
+    }
+
+    /// <summary>
+    /// Whether Apple/OS GPU polling should run now. Under low-resource idle mode, GPU polling pauses while
+    /// no phone panel is actively reading or the display is asleep — eliminating unnecessary wakeups.
+    /// </summary>
+    internal static bool ShouldSampleGpuNow(AgentConfig? cfg, bool panelReading, bool displayAsleep)
+    {
+        if (cfg?.StatusBar.LowResourceIdle == false) return true;
+        if (displayAsleep || !panelReading) return false;
+        return cfg is null || NvidiaDemand.WidgetShown(cfg);
+    }
+
+    /// <summary>
+    /// Whether macOS SMC temperature polling should run now. Enabled cpu-temp rules always keep reading;
+    /// otherwise under low-resource idle mode, SMC kernel calls pause when no phone panel is reading or the display is asleep.
+    /// </summary>
+    internal static bool ShouldSampleTempsNow(AgentConfig? cfg, bool panelReading, bool displayAsleep)
+    {
+        if (cfg is null) return true;
+        if (cfg.Rules.Any(r => r.Enabled && r.Uses("cpu-temp-above"))) return true;
+        if (cfg.StatusBar.LowResourceIdle == false) return TempWanted(cfg);
+        return panelReading && !displayAsleep && TempWanted(cfg);
     }
 
     /// <summary>
@@ -106,23 +191,60 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         var (idle0, total0) = CpuTimes();
         var net = new NetworkRateSampler(NetBytes, log);
         net.Sample(Chosen(), Stopwatch.GetTimestamp());
-        var tick = 0;
+        var lastDiskRead = 0L;
+        var lastSwapRead = 0L;
+        var lastMem = Memory();
+        var lastSwap = Swap();
+        var lastSampleAt = Environment.TickCount64;
 
         while (!ct.IsCancellationRequested)
         {
-            await Task.Delay(1000, ct);
+            var curCfg = config?.Get();
+            var panelReading = PanelReading;
+            var asleep = IsDisplayAsleep();
+            var delayMs = ComputeSampleDelayMs(panelReading, _statusBarActive, asleep, curCfg?.StatusBar);
+            await WaitOrWakeAsync(delayMs, ct);
+            // If woken immediately after a sample, wait briefly so CPU and network deltas stay well-conditioned.
+            var sinceLast = Environment.TickCount64 - lastSampleAt;
+            if (sinceLast < 250) await Task.Delay((int)(250 - sinceLast), ct);
+            lastSampleAt = Environment.TickCount64;
+
+            curCfg = config?.Get();
+            panelReading = PanelReading;
+            asleep = IsDisplayAsleep();
+            var lowRes = curCfg?.StatusBar.LowResourceIdle != false;
+            var bar = curCfg?.StatusBar;
+            var barActive = _statusBarActive && bar?.Enabled != false;
 
             var (idle1, total1) = CpuTimes();
             var total = total1 - total0;
             double? cpu = total > 0 ? Math.Clamp(100.0 * (total - (idle1 - idle0)) / total, 0, 100) : null;
             (idle0, total0) = (idle1, total1);
 
-            var (down, up) = net.Sample(Chosen(), Stopwatch.GetTimestamp());
+            double down = 0, up = 0;
+            var needNet = panelReading || !lowRes || (barActive && !asleep && bar?.ShowNetwork != false);
+            if (needNet) (down, up) = net.Sample(Chosen(), Stopwatch.GetTimestamp());
 
-            if (tick++ % 15 == 0) _disks = ReadDisks();
+            var nowMs = Environment.TickCount64;
+            var diskEveryMs = panelReading || !lowRes ? 15_000L : 60_000L;
+            if (lastDiskRead == 0 || nowMs - lastDiskRead >= diskEveryMs)
+            {
+                _disks = ReadDisks();
+                lastDiskRead = nowMs;
+            }
 
-            var (memUsed, memTotal) = Memory();
-            var (swapUsed, swapTotal) = Swap();
+            var needMem = panelReading || !lowRes || (barActive && !asleep && bar?.ShowMemory != false);
+            if (needMem) lastMem = Memory();
+            var (memUsed, memTotal) = lastMem;
+
+            var swapEveryMs = panelReading || !lowRes ? 1_000L : 30_000L;
+            if (lastSwapRead == 0 || nowMs - lastSwapRead >= swapEveryMs)
+            {
+                lastSwap = Swap();
+                lastSwapRead = nowMs;
+            }
+            var (swapUsed, swapTotal) = lastSwap;
+
             const double Gb = 1024d * 1024 * 1024;
             var gpus = Gpus.Compose(_nvidia, _lhmGpus, _osGpus);
 
@@ -145,7 +267,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 CpuCoresPower: _cpuCoresPower,
                 SwapUsedGb: SwapGb(swapUsed, swapTotal).Used,
                 SwapTotalGb: SwapGb(swapUsed, swapTotal).Total,
-                Battery: PcBatteryIfShown()));
+                Battery: panelReading || !lowRes ? PcBatteryIfShown() : null));
         }
     }
 
@@ -271,6 +393,11 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         var failures = 0;
         while (!ct.IsCancellationRequested)
         {
+            if (!ShouldSampleGpuNow(config?.Get(), PanelReading, IsDisplayAsleep()))
+            {
+                await WaitOrWakeAsync(30_000, ct);
+                continue;
+            }
             try
             {
 #if WINDOWS
@@ -286,7 +413,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 _osGpus = null;
             }
             // nothing to read (no GPU driver, a VM): look again now and then
-            await Task.Delay(_osGpus is { Count: > 0 } ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(60), ct);
+            await WaitOrWakeAsync(_osGpus is { Count: > 0 } ? 2_000 : 60_000, ct);
         }
     }
 
@@ -303,6 +430,11 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         var retryPci = DateTime.MinValue;
         while (!ct.IsCancellationRequested)
         {
+            if (!ShouldSampleGpuNow(config?.Get(), PanelReading, IsDisplayAsleep()))
+            {
+                await WaitOrWakeAsync(30_000, ct);
+                continue;
+            }
             try
             {
                 string? text = null;
@@ -343,7 +475,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { log.LogDebug("apple-gpu: {Msg}", ex.Message); _osGpus = null; }
-            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            await WaitOrWakeAsync(2_000, ct);
         }
     }
 
@@ -359,20 +491,19 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         {
             while (!ct.IsCancellationRequested)
             {
+                if (!ShouldSampleTempsNow(config?.Get(), PanelReading, IsDisplayAsleep()))
+                {
+                    await WaitOrWakeAsync(5_000, ct);
+                    continue;
+                }
                 try
                 {
                     smc ??= AppleSmc.Open();
                     if (smc is null) { log.LogInformation("CPU temperature: no SMC temperature sensors on this Mac"); return; }
                     (_cpuTemp, _appleGpuTemp) = smc.Read();
-                    // each reading is a dozen SMC calls into the kernel: the most expensive thing the agent does every
-                    // two seconds. With nothing showing PC stats and no temperature rule it reads every 30 s instead,
-                    // but it looks every 2 s whether that changed: a rule turned on in between must not act on a reading
-                    // up to 30 s old.
-                    for (var waited = 0; ; waited += 2000)
-                    {
-                        await Task.Delay(2000, ct);
-                        if (waited + 2000 >= 30_000 || config is null || TempWanted(config.Get())) break;
-                    }
+                    // each reading is a dozen SMC calls into the kernel: pause completely while no phone panel is
+                    // reading (unless a cpu-temp rule is active), and wake immediately on panel reconnect.
+                    await WaitOrWakeAsync(2_000, ct);
                 }
                 catch (OperationCanceledException) { return; }
                 catch (Exception ex)

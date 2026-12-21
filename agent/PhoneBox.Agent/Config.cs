@@ -74,6 +74,8 @@ public sealed class AgentConfig
     public CursorConfig Cursor { get; set; } = new();
     /// <summary>Clipboard sharing with the paired phone (macOS only; off by default).</summary>
     public BridgeConfig Bridge { get; set; } = new();
+    /// <summary>macOS live menu bar stats strip, quick actions, and shared low-resource idle throttling.</summary>
+    public StatusBarConfig StatusBar { get; set; } = new();
     /// <summary>Linux system notifications forwarded to the panel (off by default).</summary>
     [JsonConverter(typeof(ComputerNotificationsSectionJsonConverter))]
     public ComputerNotificationsConfig ComputerNotifications { get; set; } = new();
@@ -1282,6 +1284,32 @@ public sealed class BridgeConfig
 }
 
 /// <summary>
+/// macOS menu bar live stats (Network ↑/↓, SSD %, MEM %, CPU %), quick-actions popover, and shared telemetry
+/// low-resource idle throttling (applies cross-platform to avoid unnecessary background CPU/GPU/SMC wakeups).
+/// </summary>
+public sealed class StatusBarConfig
+{
+    /// <summary>Show live compact stats in the macOS menu bar (replaces the static icon when at least one metric is enabled).</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>Show live upload / download throughput (↑ / ↓) in the menu bar.</summary>
+    public bool ShowNetwork { get; set; } = true;
+    /// <summary>Show system SSD usage percentage in the menu bar.</summary>
+    public bool ShowDisk { get; set; } = true;
+    /// <summary>Show memory usage percentage in the menu bar.</summary>
+    public bool ShowMemory { get; set; } = true;
+    /// <summary>Show CPU usage percentage in the menu bar.</summary>
+    public bool ShowCpu { get; set; } = true;
+    /// <summary>Menu bar refresh interval in seconds when no phone panel is actively reading (1–10; default 2).</summary>
+    public int IntervalSec { get; set; } = 2;
+    /// <summary>Throttle GPU/SMC/disk/sampling loops when no phone panel is reading or the host display is asleep.</summary>
+    public bool LowResourceIdle { get; set; } = true;
+
+    /// <summary>True when at least one menu bar metric column is enabled.</summary>
+    [JsonIgnore]
+    public bool AnyMetricShown => Enabled && (ShowNetwork || ShowDisk || ShowMemory || ShowCpu);
+}
+
+/// <summary>
 /// Computer notifications: mirror system notifications from Linux apps on the panel (off by default).
 /// Text is held in memory only and never logged; it is shown on paired phones only, and never persisted on them.
 /// </summary>
@@ -2434,6 +2462,8 @@ public sealed partial class ConfigStore(string path)
         c.Display.Standby = c.Display.Standby?.Trim().ToLowerInvariant() switch { "power" => "power", "data" => "data", _ => "off" };
         c.Display.StandbyGraceSec = Math.Clamp(c.Display.StandbyGraceSec, 3, 600);
         c.Lan ??= new();
+        c.StatusBar ??= new();
+        c.StatusBar.IntervalSec = Math.Clamp(c.StatusBar.IntervalSec, 1, 10);
         c.WifiAdb ??= new();
         c.Usb ??= new();
         c.WindowsSession ??= new();

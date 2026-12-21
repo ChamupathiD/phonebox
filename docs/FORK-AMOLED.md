@@ -31,6 +31,20 @@ This fork of [ersinkoc/phonebox](https://github.com/ersinkoc/phonebox) keeps ful
 - **Linux:** Samples `systemd-logind` (`loginctl show-session -p LockedHint`) when AMOLED blackout-on-lock is enabled.
 - **Fork-safe auto-update target:** `updates.repo` defaults to `ChamupathiD/phonebox` so upstream updates do not overwrite your fork customizations.
 
+### 5. Unified macOS Menu Bar Stats & 15 Quick Controls (Single App & Server)
+No second status-bar utility needed—`PhoneBox.app` renders live macOS system stats and quick controls directly from the same single binary and telemetry loop:
+- **Compact 2-line Menu Bar Strip:** Stacked live **Network (`↑` / `↓`)**, **SSD %**, **MEM %**, and **CPU %** with fixed-width tabular digits, automatic light/dark menu bar adaptation, and a subtle phone connection status dot. Every metric is individually toggleable under **Settings › Menu bar stats & efficiency**.
+- **Native 5×3 Quick-Actions Popover (Left-click):** Translucent macOS popover with live stats summary, phone connection status, quick Settings/Menu buttons, and 15 one-click controls:
+  - Row 1: **Monitor** (sleep display), **Power Saving Mode**, **Don't sleep when closed**, **Dark Mode**, **Lock Screen**
+  - Row 2: **Keep Screen On** (native IOKit `IOPMAssertion`, zero extra processes), **Screen Saver**, **Clean Screen** (pure-black fullscreen overlay, `Esc 3×` to exit), **Clean Keyboard** (modal Unlock HUD + global `CGEventTap` when Accessibility is granted), **Hide Desktop Files**
+  - Row 3: **Hide Dock**, **Hide Notch** (native click-through pure-black menu bar backdrop across Spaces), **Auto Hide MenuBar**, **Empty Trash** (with confirmation), **Lock Dock**
+- **Right-click Menu:** Instant access to Settings, Updates, Restart, Logs, Config Folder, Start at Login, and Quit.
+
+### 6. Low-Resource Efficiency Architecture
+- **One Shared Telemetry Loop:** The Android panel and macOS menu bar read the same `SystemMonitor` snapshot (Mach `host_statistics`, `host_statistics64`, `sysctl NET_RT_IFLIST2` — zero subprocesses in the hot loop).
+- **Adaptive Idle & Display-Sleep Throttling:** When no phone panel is actively reading, `SystemMonitor` drops from 1s to the calm menu-bar interval (default **2s**, configurable `1–10s`), slows disk/swap checks to **60s/30s**, pauses **Apple GPU (IOKit)** and **SMC temperature** kernel calls completely (unless a `cpu-temp-above` rule is enabled), and slows to **10s** while the display is asleep—waking immediately (`<10ms`) when a phone reconnects.
+- **Zero Popover Background Polling:** Quick-action toggle states are read via native `CFPreferences` / `NSProcessInfo` / `IOKit` ONLY when the popover opens, and the AppKit menu bar only redraws when formatted text actually changes.
+
 ---
 
 ## Building From Source

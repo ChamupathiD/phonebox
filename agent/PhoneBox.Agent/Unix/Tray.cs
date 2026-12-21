@@ -63,9 +63,13 @@ public static class MenuBarHost
         var host = app.RunAsync();
         try
         {
-            MacMenuBar.Run(MacMenuBar.Entries(app.Services.GetRequiredService<AdbReverse>(), app.Services.GetRequiredService<UpdateService>(),
+            var adb = app.Services.GetRequiredService<AdbReverse>();
+            MacMenuBar.Run(MacMenuBar.Entries(adb, app.Services.GetRequiredService<UpdateService>(),
                 app.Lifetime, endpoint.SettingsUrl, configDir), () => host.IsCompleted, app.Lifetime.ApplicationStopping, app.Lifetime.StopApplication,
-                () => MacMenuBar.OpenUrl(endpoint.SettingsUrl), app.Logger);
+                () => MacMenuBar.OpenUrl(endpoint.SettingsUrl), app.Logger,
+                app.Services.GetRequiredService<SystemMonitor>(),
+                app.Services.GetRequiredService<ConfigStore>(),
+                adb);
         }
         catch (Exception ex) { app.Logger.LogWarning(ex, "menu bar icon failed"); }
         host.GetAwaiter().GetResult();

@@ -46,9 +46,12 @@ internal static class MacMenuBar
     private static Action3? _clicked;
     private static Terminate? _shouldTerminate;
     private static Reopen? _shouldReopen;
+    private static MacQuickActions.ActionCallback? _quickActionCb;
+    private static MacQuickActions.PopoverOpenCallback? _popoverOpenCb;
+    private static MacQuickActions.SimpleCallback? _openSettingsCb;
     private static volatile bool _quitting;
     private static ILogger? _log;
-    private static IntPtr _app, _menu, _handler;
+    private static IntPtr _app, _menu, _handler, _statusBarCtrl;
     private static Action3? _closeMenuOnMain;
 
     private static IntPtr Cls(string name) => objc_getClass(name);
@@ -81,10 +84,12 @@ internal static class MacMenuBar
     private static MenuEntry[] _entries = [];
 
     /// <summary>
-    /// Shows the icon and runs the main thread's event loop until <paramref name="hostStopped"/> says the agent is
-    /// shutting down. A click runs the entry's action on a worker thread, so a slow one never freezes the menu bar.
+    /// Shows the live menu bar stats strip + 5×3 quick-actions popover (falling back to the classic icon + menu if the
+    /// native status bar dylib is unavailable) and runs the main thread's event loop until <paramref name="hostStopped"/>
+    /// says the agent is shutting down. Uses adaptive idle/sleep wait times to minimize wakeups and CPU usage.
     /// </summary>
-    internal static void Run(MenuEntry[] entries, Func<bool> hostStopped, CancellationToken stopping, Action stop, Action openSettings, ILogger log)
+    internal static void Run(MenuEntry[] entries, Func<bool> hostStopped, CancellationToken stopping, Action stop, Action openSettings, ILogger log,
+        SystemMonitor? system = null, ConfigStore? config = null, AdbReverse? adb = null)
     {
         _entries = entries;
         _log = log;
@@ -103,21 +108,17 @@ internal static class MacMenuBar
         {
             var created = objc_allocateClassPair(Cls("NSObject"), "PhoneBoxMenuTarget", 0);
             class_addMethod(created, Sel("menuClicked:"), Marshal.GetFunctionPointerForDelegate(_clicked), "v@:@");
-            _closeMenuOnMain = (_, _, _) => Send(_menu, Sel("cancelTracking")); // a no-op while no menu is open
+            _closeMenuOnMain = (_, _, _) =>
+            {
+                Send(_menu, Sel("cancelTracking")); // a no-op while no menu is open
+                if (_statusBarCtrl != IntPtr.Zero) MacQuickActions.phonebox_statusbar_close_popover(_statusBarCtrl);
+            };
             class_addMethod(created, Sel("closeMenu:"), Marshal.GetFunctionPointerForDelegate(_closeMenuOnMain), "v@:@");
             objc_registerClassPair(created);
             target = created;
         }
         var handler = _handler = Send(Send(target, Sel("alloc")), Sel("init"));
 
-        // Every way of quitting the app goes through the host's own shutdown. Without a delegate AppKit answers a quit from
-        // the system (logout, shutdown, `osascript -e 'quit app id ...'`) with -[NSApp terminate:], which calls exit() on this
-        // thread at once: the hosted services never stop. So the host is stopped first and waited for (this thread has
-        // nothing else to do, and no service needs it); then AppKit may end the process (NSTerminateNow), also when the host
-        // has not stopped within 10 s: cancelling would cancel the user's logout or shutdown, which is worse. Only a restart
-        // that is under way (it must run Program's tail) is answered with NSTerminateCancel: the loop below ends when the
-        // host does, and the process leaves through Program.
-        // (NSTerminateLater would be the usual answer for "not yet", but it parks this thread in a loop of AppKit's own.)
         _shouldTerminate = (_, _, _) =>
         {
             Guard(stop);
@@ -158,32 +159,80 @@ internal static class MacMenuBar
         var bar = Send(Cls("NSStatusBar"), Sel("systemStatusBar"));
         var item = Send(bar, Sel("statusItemWithLength:"), -1.0);
         Send(item, Sel("retain"));
+        if (system is not null) system.StatusBarActive = true;
         try
         {
-            var button = Send(item, Sel("button"));
-            var image = Send(Cls("NSImage"), Sel("imageWithSystemSymbolName:accessibilityDescription:"), Str("iphone"), Str("PhoneBox"));
-            if (image != IntPtr.Zero)
-            {
-                Send(image, Sel("setTemplate:"), (IntPtr)1); // follows the menu bar's light/dark tint
-                Send(button, Sel("setImage:"), image);
-            }
-            else Send(button, Sel("setTitle:"), Str("PhoneBox"));
-            Send(item, Sel("setMenu:"), menu);
-
-            Send(app, Sel("finishLaunching"));
-            // While the menu is open, sendEvent: stays inside AppKit's menu tracking, so a stop (SIGTERM, a restart from the
-            // settings, an update) would wait until the menu is closed: close it from the main thread when the host stops.
-            using var wake = stopping.Register(CloseMenu);
-            var mode = Str("kCFRunLoopDefaultMode");
             var shown = new string?[entries.Length];
             var failed = new bool[entries.Length];
-            for (var tick = 0; !hostStopped() && !_quitting; tick++)
+            IntPtr ctrl = IntPtr.Zero;
+
+            // Attach the native live stats strip + 5×3 quick-actions popover if libPhoneBoxStatusBar.dylib is present.
+            try
+            {
+                _quickActionCb = actionId => Guard(() => MacQuickActions.Invoke(actionId, _statusBarCtrl, config, log));
+                _popoverOpenCb = () => Guard(() =>
+                {
+                    Refresh(items, shown, failed);
+                    MacQuickActions.RefreshStatesOnPopoverOpen(_statusBarCtrl, log);
+                    PushStats(_statusBarCtrl, system, config, adb);
+                });
+                _openSettingsCb = () => _ = Task.Run(() => Guard(openSettings));
+                ctrl = _statusBarCtrl = MacQuickActions.phonebox_statusbar_create(item, menu, _quickActionCb, _popoverOpenCb, _openSettingsCb);
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                log.LogDebug("menu bar: native status bar extension unavailable ({Msg}); using standard menu", ex.Message);
+                ctrl = _statusBarCtrl = IntPtr.Zero;
+            }
+
+            if (ctrl == IntPtr.Zero)
+            {
+                var button = Send(item, Sel("button"));
+                var image = Send(Cls("NSImage"), Sel("imageWithSystemSymbolName:accessibilityDescription:"), Str("iphone"), Str("PhoneBox"));
+                if (image != IntPtr.Zero)
+                {
+                    Send(image, Sel("setTemplate:"), (IntPtr)1); // follows the menu bar's light/dark tint
+                    Send(button, Sel("setImage:"), image);
+                }
+                else Send(button, Sel("setTitle:"), Str("PhoneBox"));
+                Send(item, Sel("setMenu:"), menu);
+            }
+
+            Send(app, Sel("finishLaunching"));
+            using var wake = stopping.Register(CloseMenu);
+            var mode = Str("kCFRunLoopDefaultMode");
+
+            var lastStatsAt = 0L;
+            var lastMenuAt = 0L;
+            Refresh(items, shown, failed);
+            if (ctrl != IntPtr.Zero) PushStats(ctrl, system, config, adb);
+
+            while (!hostStopped() && !_quitting)
             {
                 var pool = objc_autoreleasePoolPush();
                 try
                 {
-                    if (tick % 2 == 0) Refresh(items, shown, failed);
-                    var until = Send(Cls("NSDate"), Sel("dateWithTimeIntervalSinceNow:"), 0.5);
+                    var now = Environment.TickCount64;
+                    var asleep = MacSessionLock.IsDisplayAsleep();
+                    var popoverOpen = ctrl != IntPtr.Zero && MacQuickActions.phonebox_statusbar_is_popover_open(ctrl) != 0;
+                    var barCfg = config?.Get().StatusBar;
+                    var statsEveryMs = ComputeUiRefreshMs(asleep, popoverOpen, barCfg);
+
+                    if (ctrl != IntPtr.Zero && !asleep && now - lastStatsAt >= statsEveryMs)
+                    {
+                        lastStatsAt = now;
+                        PushStats(ctrl, system, config, adb);
+                    }
+                    // Refresh dropdown menu items lazily (every 5 s when awake, or immediately on popover/menu open).
+                    if (!asleep && now - lastMenuAt >= 5_000)
+                    {
+                        lastMenuAt = now;
+                        Refresh(items, shown, failed);
+                    }
+
+                    // Sleep efficiently until the next UI refresh or immediately upon any macOS event / shutdown wake.
+                    var waitSec = asleep ? 5.0 : Math.Clamp(statsEveryMs / 1000.0, 0.5, 5.0);
+                    var until = Send(Cls("NSDate"), Sel("dateWithTimeIntervalSinceNow:"), waitSec);
                     var ev = SendEvent(app, Sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), ulong.MaxValue, until, mode, 1);
                     if (ev != IntPtr.Zero) Send(app, Sel("sendEvent:"), ev);
                 }
@@ -192,9 +241,45 @@ internal static class MacMenuBar
         }
         finally
         {
+            if (system is not null) system.StatusBarActive = false;
+            if (_statusBarCtrl != IntPtr.Zero)
+            {
+                var c = _statusBarCtrl;
+                _statusBarCtrl = IntPtr.Zero;
+                try { MacQuickActions.phonebox_statusbar_destroy(c); } catch { }
+            }
             // also when something above threw: an icon with no event loop behind it would just sit in the menu bar, dead
             Send(bar, Sel("removeStatusItem:"), item);
         }
+    }
+
+    internal static int ComputeUiRefreshMs(bool displayAsleep, bool popoverOpen, StatusBarConfig? barCfg)
+    {
+        if (displayAsleep) return 5_000;
+        if (popoverOpen) return 1_000;
+        if (barCfg?.AnyMetricShown == false) return 5_000;
+        return Math.Clamp(barCfg?.IntervalSec ?? 2, 1, 10) * 1000;
+    }
+
+    private static void PushStats(IntPtr ctrl, SystemMonitor? system, ConfigStore? config, AdbReverse? adb)
+    {
+        var barCfg = config?.Get().StatusBar ?? new StatusBarConfig();
+        // Use Snapshot() (NOT Read()) so the menu bar never wakes GPU/SMC loops when no phone is connected.
+        var reading = StatusBarFormatter.Format(system?.Snapshot(), barCfg);
+        var via = adb is not null ? ApprovalStore.LinkVia(adb.Connected) : null;
+        var phoneConnected = via is not null;
+        var phoneStatus = PhoneTitle(via);
+        MacQuickActions.phonebox_statusbar_update_stats(
+            ctrl,
+            reading.ShowStats ? 1 : 0,
+            phoneConnected ? 1 : 0,
+            reading.NetUp,
+            reading.NetDown,
+            reading.SsdPct,
+            reading.MemPct,
+            reading.CpuPct,
+            phoneStatus,
+            reading.DetailLine);
     }
 
     /// <summary>Ends menu tracking on the main thread (the menu may be open); any thread may call it. A no-op with no menu open.</summary>

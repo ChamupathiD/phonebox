@@ -38,6 +38,8 @@
   // "notifications" shows the phone's call, message and app notifications here; "copyCodes" (needs "notifications") puts a
   // one-time code from a message on the clipboard.
   "bridge": { "clipboard": false, "notifications": false, "copyCodes": false },
+  // macOS menu bar live stats and cross-platform low-resource idle throttling when no phone panel is reading
+  "statusBar": { "enabled": true, "showNetwork": true, "showDisk": true, "showMemory": true, "showCpu": true, "intervalSec": 2, "lowResourceIdle": true },
   // Linux system notifications forwarded to the panel (off by default). Text is held in memory only and never logged;
   // it is shown on paired phones only and never persisted on them. "apps" is the allow-list (exact, case-insensitive
   // match, no wildcards); while it is empty nothing is read. "titleOnly" shows only the title, without the body text.
