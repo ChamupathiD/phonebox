@@ -1379,6 +1379,9 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <label class="check"><input type="checkbox" data-bind="display.nightWhenDark"> <span data-i18n="s.display.nightWhenDark">Show the night screen whenever the room is dark</span></label>
         <label class="check"><input type="checkbox" data-bind="display.nightWhenUnreachable"> <span data-i18n="s.display.nightWhenUnreachable">Show the night screen when the computer is unreachable</span></label>
         <div class="field" style="max-width:420px"><label data-i18n="s.display.unreachableNightDelay">Minutes before the night screen comes on</label><input type="number" min="1" max="30" data-bind="display.unreachableNightDelayMin" data-type="int"></div>
+        <label class="check"><input type="checkbox" data-bind="display.blackoutWhenUnreachable"> <span data-i18n="s.display.blackoutWhenUnreachable">AMOLED pure-black screen when disconnected (keeps app awake and auto-reconnecting until exited)</span></label>
+        <div class="field" style="max-width:420px"><label data-i18n="s.display.blackoutDelay">Seconds before AMOLED blackout</label><input type="number" min="3" max="300" data-bind="display.blackoutDelaySec" data-type="int"></div>
+        <label class="check"><input type="checkbox" data-bind="display.blackoutWhenLocked"> <span data-i18n="s.display.blackoutWhenLocked">Also black out when this computer is locked or its display sleeps (Wi-Fi and USB)</span></label>
         <label class="check"><input type="checkbox" data-bind="display.proximityWake"> <span data-i18n="s.display.proximityWake">A hand near the phone wakes the night screen</span></label>
         <label class="check"><input type="checkbox" id="controlsTopOpt" data-bind="display.controlsTop"> <span data-i18n="s.display.controlsTop">Page dots and the Allow / Deny buttons at the top of the screen</span></label>
         <label class="check"><input type="checkbox" data-bind="display.minimizeButton"> <span data-i18n="s.display.minimizeButton">A small Minimize button in the corner of the panel</span></label>
@@ -1839,6 +1842,7 @@ codex</pre>
             <textarea id="lanExtraHosts" rows="3" data-bind="lan.extraHosts" data-type="extra-hosts" aria-describedby="lanExtraHostsHint" spellcheck="false" placeholder="192.168.1.100&#10;100.64.0.10"></textarea>
             <p id="lanExtraHostsHint" class="hint" style="margin:6px 0 0" data-i18n="s.wifi.extraHostsHint">IPv4 addresses for a second router or NAT route, offered before the detected ones (up to 6, one per line). Only private LAN and Tailscale ranges are accepted.</p>
         </div>
+        <label class="check" style="margin:10px 0 12px"><input type="checkbox" data-bind="lan.discoverable"> <span data-i18n="s.wifi.discoverable">Auto-discover on local Wi-Fi (mDNS / Bonjour): paired phones automatically reconnect if this computer's IP address changes</span></label>
         <div class="row"><button class="btn primary" id="lanPair" data-i18n="s.wifi.pair">Pair a phone over Wi-Fi</button><button class="btn" id="lanRegen" data-i18n="s.wifi.newKey">New key (unpair phones)</button><span class="hint" id="lanStatus"></span></div>
         <!-- the browser panel (#41): the panel in any browser on the Wi-Fi port, paired with a code (see BrowserPanel.cs) -->
         <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
@@ -2077,6 +2081,7 @@ codex</pre>
 <script src="../panel/locale-zz-battery-setup.js"></script>
 <script src="../panel/locale-zz-worldclock.js"></script>
 <script src="../panel/locale-zz-extra-folder-quota.js"></script>
+<script src="../panel/locale-zz-amoled-blackout.js"></script>
 <script src="../panel/i18n.js"></script>
 <script src="../panel/translation-notes.js"></script>
 <script src="../panel/appearance.js"></script>
@@ -8991,7 +8996,7 @@ function fillDefaults() {
   // the corrections of the interface text (Translations): there, even empty, so the last one taken back is no change
   if (!cfg.translations || typeof cfg.translations !== 'object' || Array.isArray(cfg.translations)) cfg.translations = {};
   cfg.batteries ??= { corsair: false };
-  cfg.pages = fitPages(cfg.pages); cfg.shortcuts ??= []; cfg.rules ??= []; cfg.display ??= {}; cfg.display.wallpaper ??= { dim: 45, blur: 0 }; cfg.night = { enabled: true, start: '00:30', end: '07:30', brightness: 0.02, torch: 'off', torchMin: 5, ...cfg.night }; cfg.weather ??= {}; cfg.weather.unit ??= 'celsius'; cfg.weather.model ??= ''; cfg.photos ??= { source: 'folder', folder: '', subfolders: true, immichUrl: '', immichKey: '', immichAlbum: '', immichAlbumName: '' }; cfg.lan ??= { enabled: false, port: 8766 }; cfg.updates ??= { auto: true, repo: 'ersinkoc/phonebox' }; cfg.claude ??= { phoneApprovals: true, timeoutSec: 90, onlyWhenAway: false, shareSessionTitles: false, shareConversation: false, replyOnStop: false, watchWsl: false }; cfg.claude.extraCredentialDirs ??= []; cfg.opencode ??= { phoneApprovals: false, timeoutSec: 90, onlyWhenAway: false, alwaysCountdownSec: 10, watchWsl: false, shareSessionTitles: false, sessions: false };
+  cfg.pages = fitPages(cfg.pages); cfg.shortcuts ??= []; cfg.rules ??= []; cfg.display ??= {}; cfg.display.wallpaper ??= { dim: 45, blur: 0 }; cfg.night = { enabled: true, start: '00:30', end: '07:30', brightness: 0.02, torch: 'off', torchMin: 5, ...cfg.night }; cfg.weather ??= {}; cfg.weather.unit ??= 'celsius'; cfg.weather.model ??= ''; cfg.photos ??= { source: 'folder', folder: '', subfolders: true, immichUrl: '', immichKey: '', immichAlbum: '', immichAlbumName: '' }; cfg.lan ??= { enabled: false, port: 8766, discoverable: true }; cfg.lan.discoverable ??= true; cfg.updates ??= { auto: true, repo: 'ChamupathiD/phonebox' }; cfg.claude ??= { phoneApprovals: true, timeoutSec: 90, onlyWhenAway: false, shareSessionTitles: false, shareConversation: false, replyOnStop: false, watchWsl: false }; cfg.claude.extraCredentialDirs ??= []; cfg.opencode ??= { phoneApprovals: false, timeoutSec: 90, onlyWhenAway: false, alwaysCountdownSec: 10, watchWsl: false, shareSessionTitles: false, sessions: false };
   cfg.copilot = (cfg.copilot && typeof cfg.copilot === 'object' && !Array.isArray(cfg.copilot)) ? cfg.copilot : {};
   if (typeof cfg.copilot.sessions !== 'boolean') cfg.copilot.sessions = false;
   if (typeof cfg.copilot.watchWsl !== 'boolean') cfg.copilot.watchWsl = false;
@@ -8999,7 +9004,9 @@ function fillDefaults() {
   cfg.codexBar ??= { providers: DEFAULT_PROVIDERS, rotate: true, pageSize: 2, rotateInterval: 8 }; cfg.codexBar.extraCodexHomes ??= [];
   for (const [k, v] of Object.entries({ language: 'auto', hour12: false, idleReturnSec: 90, switchCountdownSec: 3, touchGraceSec: 20, minDwellSec: 15, holdMaxMin: 30, keepAwake: true, openOnConnect: true,
     finishVibrationPattern: 'default', finishVibrationStrength: 'default',
-    showSeconds: true, newYearShow: true, weekStart: 'monday', vibrate: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', finishSound: false, approvalSound: false, notifySound: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, artTint: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, proximityWake: true, orientation: 'landscape', tabletRows: false, phoneCardEdit: false, theme: 'default', accent: '#2dd4bf' })) cfg.display[k] ??= v;
+    showSeconds: true, newYearShow: true, weekStart: 'monday', vibrate: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', finishSound: false, approvalSound: false, notifySound: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, artTint: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, blackoutWhenUnreachable: false, blackoutDelaySec: 10, blackoutWhenLocked: false, proximityWake: true, orientation: 'landscape', tabletRows: false, phoneCardEdit: false, theme: 'default', accent: '#2dd4bf' })) cfg.display[k] ??= v;
+  cfg.display.blackoutWhenUnreachable = cfg.display.blackoutWhenUnreachable === true;
+  cfg.display.blackoutWhenLocked = cfg.display.blackoutWhenLocked === true;
   cfg.display.minimizeButton = cfg.display.minimizeButton === true; // the agent reads only a real true, so the box must not show a stored "true" text as on
   cfg.charge ??= { enabled: false, min: 50, max: 80, method: 'ha' };
   cfg.steam ??= { enabled: false };

@@ -96,7 +96,7 @@ export const $ = (id) => document.getElementById(id);
 // the panel's own frames receive (MainActivity.bridgeKey). This wrapper adds it.
 const BRIDGE = ['battery', 'buzz', 'buzzAtStrength', 'haptic', 'is24Hour', 'pcs', 'connectionSettings', 'selectPc', 'forgetPc', 'setPcLook', 'setBrightness', 'setHomeScreen', 'setOrientation',
   'setPinned', 'setVolumeKeys', 'graphics', 'setGraphics', 'setStandby', 'setHostLocked', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'setBluetoothMic', 'trackpad', 'trackpadDrop', 'screenVideo', 'screenVideoPlace', 'screenVideoStop', 'clipboardText', 'setClipboardText', 'postClipboard', 'canWake', 'wakePc', 'openBridge', 'openPhoneMedia', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneMediaPlayers', 'phoneMediaPlayerIcon', 'selectPhoneMediaPlayer', 'openPhoneMediaPlayer', 'setPhoneMediaPlayerOrder', 'phoneQueue', 'phoneQueuePlay', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'nextAlarm', 'openAlarms', 'setTorch',
-  'phoneApps', 'launchApp', 'updateApp', 'postHaVoice', 'cancelHaVoice', 'speakHaVoice', 'stopHaVoice', 'systemTheme', 'pluginRecovery', 'canMinimize', 'minimizePanel'];
+  'phoneApps', 'launchApp', 'updateApp', 'postHaVoice', 'cancelHaVoice', 'speakHaVoice', 'stopHaVoice', 'systemTheme', 'pluginRecovery', 'canMinimize', 'minimizePanel', 'setAmoledBlackout', 'reconnectNow', 'exitApp'];
 export const bridge = typeof Android === 'undefined' ? null : Object.fromEntries(BRIDGE.filter((m) => typeof Android[m] === 'function')
   .map((m) => [m, (...args) => Android[m](window.__phoneboxKey || '', ...args)]));
 // Live preview inside the agent's layout editor: the layout comes from the editor (unsaved), not from the agent.
@@ -121,7 +121,7 @@ export const FALLBACK_PAGES = [{
 export const DEFAULT_CFG = {
   weather: { city: 'Tallinn', lat: 59.437, lon: 24.745, unit: 'celsius', model: '' },
   night: { enabled: true, start: '00:30', end: '07:30', brightness: 0.02 },
-  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, confirmHighRiskSecondTap: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', finishSound: false, approvalSound: false, notifySound: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
+  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, confirmHighRiskSecondTap: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', finishSound: false, approvalSound: false, notifySound: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, blackoutWhenUnreachable: false, blackoutDelaySec: 10, blackoutWhenLocked: false, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
   opencode: { alwaysCountdownSec: 10 },
   workBuddy: { alwaysCountdownSec: 10 },
   pages: FALLBACK_PAGES,
@@ -1810,7 +1810,7 @@ let mediaEpoch = 0, mediaInflightEpoch = -1, mediaRefreshAfter = false;
 function clearMediaRetry() { clearTimeout(mediaRetryTimer); mediaRetryTimer = 0; }
 function invalidateMediaFlight() { mediaEpoch++; clearMediaRetry(); }
 async function watchMedia(now = false, retry = false) {
-  if (!online || idle() || nightOn || !pageOf('media')) { clearMediaRetry(); return; }
+  if (!online || idle() || nightOn || amoledBlackoutOn || !pageOf('media')) { clearMediaRetry(); return; }
   if (mediaInflight) {
     if (now) {
       if (mediaInflightEpoch !== mediaEpoch) mediaRefreshAfter = true;
@@ -4212,6 +4212,15 @@ function renderMinimizeEntries() {
     pill.title = t('panel.minimize');
     if (!pill.firstChild) pill.append(icon('minus', 'm'));
   }
+  const oe = $('ovExit');
+  if (oe) {
+    const canExit = !PREVIEW && typeof bridge?.exitApp === 'function';
+    oe.hidden = !canExit;
+    if (canExit) {
+      oe.replaceChildren(h('span', 'ab-fill'), h('span', 'ab-label', icon('log-out', 'm'), t('panel.amoledHoldExit')));
+      oe.setAttribute('aria-label', t('panel.amoledHoldExit'));
+    }
+  }
 }
 
 export function openOverview() {
@@ -4865,6 +4874,7 @@ document.addEventListener('wheel', (e) => {
   wheelTurned = true;
 }, { passive: true });
 window.onAndroidBack = () => {
+  if (amoledBlackoutOn) { if (amoledPeeking) hideAmoledPeek(); else showAmoledPeek(); return; }
   if (!$('approval').hidden) return; // answer it (or let it time out); Back must not dismiss a permission prompt
   if (closeTopFinishCard()) return; // the finished card first, unless the night screen or the note editor is over it
   if (cardEditActive()) { exitCardEdit(); return; }
@@ -5151,6 +5161,157 @@ $('nTorch')?.addEventListener('click', () => setTorch(true));
 $('torch')?.addEventListener('click', () => setTorch(false));
 document.addEventListener('visibilitychange', () => { if (document.hidden) setTorch(false); });
 let unreachableSince = 0;
+let disconnectedSince = 0;
+export let amoledBlackoutOn = false;
+let amoledReason = '';
+let amoledPeeking = false;
+let amoledPeekTimer = 0;
+const AMOLED_HOLD_EXIT_MS = 1400;
+
+function bindHoldToExit(btn, onConfirm) {
+  if (!btn || btn._holdBound) return;
+  btn._holdBound = true;
+  let timer = 0, fired = false;
+  const reset = () => {
+    clearTimeout(timer);
+    timer = 0;
+    btn.classList.remove('holding');
+  };
+  const start = (e) => {
+    if (e.type === 'pointerdown' && e.button !== 0) return;
+    e.stopPropagation();
+    fired = false;
+    reset();
+    // restart the CSS fill animation cleanly
+    void btn.offsetWidth;
+    btn.classList.add('holding');
+    timer = setTimeout(() => {
+      fired = true;
+      reset();
+      haptic();
+      onConfirm();
+    }, AMOLED_HOLD_EXIT_MS);
+  };
+  btn.addEventListener('pointerdown', start);
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
+    btn.addEventListener(ev, (e) => {
+      e.stopPropagation();
+      const wasActive = !!timer;
+      reset();
+      if (wasActive && !fired && ev === 'pointerup') {
+        haptic();
+        if (amoledBlackoutOn) showAmoledPeek(t('panel.amoledKeepHolding'));
+        else toast(t('panel.amoledHoldExit'));
+      }
+    });
+  }
+  btn.addEventListener('click', (e) => e.stopPropagation());
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+function amoledStatusText(overrideText = '') {
+  if (overrideText) return overrideText;
+  if (amoledReason === 'locked') return t('panel.amoledLocked');
+  const pc = pairedPcs().find((p) => p.active);
+  return pc?.name ? t('panel.amoledWaiting', { name: pc.name }) : t('panel.amoledWaitingGeneric');
+}
+
+function hideAmoledPeek() {
+  clearTimeout(amoledPeekTimer);
+  amoledPeekTimer = 0;
+  amoledPeeking = false;
+  const peek = $('amoledPeek');
+  if (peek) peek.hidden = true;
+  if (amoledBlackoutOn) applyBrightness(true);
+}
+
+function showAmoledPeek(overrideText = '') {
+  if (!amoledBlackoutOn) return;
+  const peek = $('amoledPeek'), status = $('amoledStatus');
+  if (!peek) return;
+  if (status) status.textContent = amoledStatusText(overrideText);
+  const wakeBtn = $('amoledWake');
+  if (wakeBtn) wakeBtn.hidden = !(amoledReason === 'offline' && wakeAvailable());
+  const reconBtn = $('amoledReconnect');
+  if (reconBtn) reconBtn.hidden = amoledReason !== 'offline';
+  const exitBtn = $('amoledExit');
+  if (exitBtn) exitBtn.hidden = typeof bridge?.exitApp !== 'function';
+  peek.hidden = false;
+  amoledPeeking = true;
+  applyBrightness(true);
+  clearTimeout(amoledPeekTimer);
+  amoledPeekTimer = setTimeout(hideAmoledPeek, 5000);
+}
+
+export function setAmoledBlackout(on, reason = '') {
+  const next = !!on && !PREVIEW;
+  amoledReason = next ? reason : '';
+  if (next === amoledBlackoutOn) {
+    if (next && amoledPeeking && $('amoledStatus')) $('amoledStatus').textContent = amoledStatusText();
+    return;
+  }
+  amoledBlackoutOn = next;
+  document.body.classList.toggle('amoled-blackout', next);
+  const el = $('amoledBlackout');
+  if (el) el.hidden = !next;
+  if (next) {
+    closeOverview();
+    if (sheet) closeSheet();
+    setTorch(false);
+    hideAmoledPeek();
+    invalidateMediaFlight();
+  } else {
+    hideAmoledPeek();
+    watchMedia(true);
+  }
+  try { bridge?.setAmoledBlackout?.(next); } catch (_) {}
+  applyBrightness(true);
+}
+
+export function reconcileAmoledBlackout() {
+  if (PREVIEW) { setAmoledBlackout(false); return; }
+  const d = cfg.display || {};
+  const lockedBlackout = d.blackoutWhenLocked === true && online === true && D.state?.sessionLocked === true;
+  const delaySec = Math.max(3, Math.min(300, Math.floor(+d.blackoutDelaySec || 10)));
+  const offlineBlackout = d.blackoutWhenUnreachable === true && online === false
+    && disconnectedSince > 0 && Date.now() - disconnectedSince >= delaySec * 1000;
+  if (lockedBlackout) setAmoledBlackout(true, 'locked');
+  else if (offlineBlackout) setAmoledBlackout(true, 'offline');
+  else setAmoledBlackout(false);
+}
+
+$('amoledBlackout')?.addEventListener('click', (e) => {
+  if (!amoledBlackoutOn) return;
+  if (e.target.closest('#amoledPeek')) return;
+  if (amoledPeeking) hideAmoledPeek();
+  else showAmoledPeek();
+});
+$('amoledReconnect')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  haptic();
+  showAmoledPeek(t('panel.amoledReconnecting'));
+  try { bridge?.reconnectNow?.(); } catch (_) {}
+  pollFails = 0;
+  poll();
+});
+$('amoledWake')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const pc = pairedPcs().find((p) => p.active);
+  if (!pc || !bridge?.wakePc) return;
+  haptic();
+  if (bridge.wakePc(pc.id)) {
+    wakeAt = Date.now();
+    showAmoledPeek(t('panel.waking'));
+  } else {
+    showAmoledPeek(t('panel.wakeFailed'));
+  }
+});
+bindHoldToExit($('amoledExit'), () => bridge?.exitApp?.());
+bindHoldToExit($('ovExit'), () => { closeOverview(); bridge?.exitApp?.(); });
+window.onMdnsHostFound = () => {
+  pollFails = 0;
+  if (!streaming()) poll();
+};
 
 function reconcileUnreachableNight(now = new Date()) {
   const enabled = !PREVIEW && cfg.display?.nightWhenUnreachable === true;
@@ -5187,6 +5348,7 @@ export function applyBrightness(force = false) {
   if (!bridge) return;
   let v = -1; // the phone's own setting
   if (torchOn === 'screen') v = 1;
+  else if (amoledBlackoutOn) v = amoledPeeking ? 0.12 : 0.01;
   else if (nightOn) v = cfg.night?.brightness ?? 0.02;
   else if (cfg.display?.autoBrightness && lux != null) v = luxToBrightness(lux);
   if (!force && lastBrightness != null && v >= 0 && lastBrightness >= 0 && Math.abs(v - lastBrightness) < 0.04) return;
@@ -5340,20 +5502,23 @@ export function tick() {
   if (touching) { lastTouch = lastUserTouch = nowMs; extendWake(nowMs); }
   if (darkSince && !touching && nowMs - Math.max(darkSince, lastUserTouch) > 30_000) darkRoom = true;
   reconcileUnreachableNight(now);
+  reconcileAmoledBlackout();
   renderTorch();
-  if (!PREVIEW && idleDue() && !navQueue.some((r) => r.kind === 'home')) {
+  if (!PREVIEW && !amoledBlackoutOn && idleDue() && !navQueue.some((r) => r.kind === 'home')) {
     if (curPage === homeIndex()) { closeSheet(); closeOverview(); lastNav = Date.now(); } // only a sheet to close
     // rotation keeps its own page; lastNav stays, so the burn-in dim still measures from the last real change
     else if (rotationArmed()) { closeSheet(); closeOverview(); }
     else { navQueue.push({ kind: 'home', at: Date.now(), priority: -1 }); pump(); }
   }
-  applyBurnIn();
-  fireworks(now);
+  if (!amoledBlackoutOn) {
+    applyBurnIn();
+    fireworks(now);
+  }
   document.body.classList.toggle('controls-top', cfg.display?.controlsTop === true && !controlsSide());
   applyPageBar();
-  if (!nightOn) { emit('tick'); updatePhotoBg(); }
+  if (!nightOn && !amoledBlackoutOn) { emit('tick'); updatePhotoBg(); }
   // AOD can stay up for hours: a timer or Pomodoro set before it must still go off (alarmWake lights the screen)
-  else if (aodOn) emit('tick', true);
+  else if (aodOn && !amoledBlackoutOn) emit('tick', true);
   setTimeout(tick, 1000 - (Date.now() % 1000) + 5);
 }
 
@@ -5593,6 +5758,7 @@ export function applyDisplay() {
   try { bridge.setHomeScreen && bridge.setHomeScreen(d.homeScreen === true); } catch (_) {}
   // standby is opt-in: an absent or older agent leaves the stock behaviour alone
   try { bridge.setStandby && bridge.setStandby(d.standby || 'off', +(d.standbyGraceSec ?? 30)); } catch (_) {}
+  reconcileAmoledBlackout();
   applyBrightness(true);
 }
 
@@ -5632,6 +5798,7 @@ export async function loadConfig() {
         // the night screen follows the new settings now, not at the next tick: a schedule turned off (or the
         // default one, shown before the first config arrives) must not take the next touch
         reconcileUnreachableNight();
+        reconcileAmoledBlackout();
       }
       loadWeather();
     }
@@ -5773,10 +5940,15 @@ export function setOnline(on) {
   if (!on && changed) {
     offlineGeneration++;
     unreachableSince = unreachableSince || Date.now();
+    disconnectedSince = disconnectedSince || Date.now();
   }
-  if (on && changed) unreachableSince = 0;
+  if (on && changed) {
+    unreachableSince = 0;
+    disconnectedSince = 0;
+  }
   online = on;
   reconcileUnreachableNight();
+  reconcileAmoledBlackout();
   if (!on && changed) invalidateMediaFlight();
   if (on && changed) watchMedia(true);
   if (!on) syncBluetoothMic(null); // the phone mic stops with the agent: the headset's music comes back
@@ -5826,6 +5998,7 @@ export function applyState(s, replayGen = null) {
     hostLockedSent = s.sessionLocked === true;
     try { bridge?.setHostLocked?.(hostLockedSent); } catch (_) {}
   }
+  reconcileAmoledBlackout();
   syncBluetoothMic(s.phoneMic);
   if (!$('overview').hidden) renderRulesBtn();
   {
@@ -5970,7 +6143,7 @@ function applyEInk(enabled) {
   }
   clearInterval(fastTimer);
   fastTimer = setInterval(() => {
-    if (nightOn || idle()) return;
+    if (nightOn || amoledBlackoutOn || idle()) return;
     emit('fast');
     if (!eInk) beat();
   }, enabled ? E_INK_REFRESH_MS : 250);

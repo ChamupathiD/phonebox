@@ -215,6 +215,7 @@ Musl Linux (such as Alpine) has no release build. See the [full compatibility ta
 | [Roadmap](docs/ROADMAP.md) | What is planned, being built, open for a contributor or waiting |
 | [Changelog](CHANGELOG.md) | Release history and unreleased changes |
 | [Release checklist](docs/RELEASING.md) | Maintainer build, signing and publication workflow |
+| [AMOLED Always-On Fork](docs/FORK-AMOLED.md) | Fork additions: pure-black `#000000` disconnect/lock standby, Hold-to-Exit, mDNS auto-connect, and cross-OS lock sync |
 
 The [UMIDIGI BISON extras](extras/umidigi-bison) contain the reversible, no-root tune-up used on the original development phone.
 

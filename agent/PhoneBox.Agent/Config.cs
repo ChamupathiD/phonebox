@@ -720,6 +720,14 @@ public sealed class DisplayConfig
     public bool NightWhenUnreachable { get; set; }
     /// <summary>Minutes to wait after the agent becomes unreachable before showing the night screen.</summary>
     public int UnreachableNightDelayMin { get; set; } = 5;
+    /// <summary>AMOLED pure-black blackout (#000000, pixels off) when disconnected while keeping the app awake and auto-reconnecting until exited.</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool BlackoutWhenUnreachable { get; set; }
+    /// <summary>Seconds to wait after losing connection before fading to pure AMOLED black (3-300, default 10).</summary>
+    public int BlackoutDelaySec { get; set; } = 10;
+    /// <summary>Also switch to pure AMOLED black while the computer is locked or its display is asleep (works over Wi-Fi and USB on macOS, Windows, and Linux).</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool BlackoutWhenLocked { get; set; }
     /// <summary>A hand near the phone (proximity sensor) wakes the night screen.</summary>
     public bool ProximityWake { get; set; } = true;
     /// <summary>OLED burn-in protection: every 2 minutes the panel moves by a few pixels and the night clock drifts.</summary>
@@ -837,13 +845,15 @@ public sealed class LanConfig
     /// <summary>Extra names a browser may open the panel at, such as this computer's Tailscale name
     /// (pc.tailnet.ts.net); the detected addresses and this computer's own name are always accepted.</summary>
     public List<string> BrowserHosts { get; set; } = [];
+    /// <summary>Advertise this agent on the local network via mDNS / Bonjour (_phonebox._tcp.local) so paired phones automatically reconnect after IP changes.</summary>
+    public bool Discoverable { get; set; } = true;
 }
 
 public sealed class UpdateConfig
 {
     /// <summary>Install new GitHub releases automatically (phone app over USB, agent in place).</summary>
     public bool Auto { get; set; } = true;
-    public string Repo { get; set; } = "ersinkoc/phonebox";
+    public string Repo { get; set; } = "ChamupathiD/phonebox";
 }
 
 public sealed class ClaudeConfig
@@ -2403,6 +2413,7 @@ public sealed partial class ConfigStore(string path)
         c.Display.Wallpaper.CropY = Math.Clamp(c.Display.Wallpaper.CropY, 0, 100);
         c.Display.Wallpaper.CropZoom = Math.Clamp(c.Display.Wallpaper.CropZoom, 100, 400);
         c.Display.UnreachableNightDelayMin = Math.Clamp(c.Display.UnreachableNightDelayMin, 1, 30);
+        c.Display.BlackoutDelaySec = Math.Clamp(c.Display.BlackoutDelaySec, 3, 300);
         // a language the panel does not have falls back to following the phone / browser. Matched case-insensitively
         // so "PT-br" still resolves, but stored in its canonical casing: i18n.js looks pt-BR up by exact code.
         var lang = (c.Display.Language ?? "").Trim();
@@ -2517,7 +2528,7 @@ public sealed partial class ConfigStore(string path)
         c.Vibe.TimeoutSec = Math.Clamp(c.Vibe.TimeoutSec, 10, 3600);
         c.OpenCode.AlwaysCountdownSec = Math.Clamp(c.OpenCode.AlwaysCountdownSec, 0, 60);
         c.WorkBuddy.AlwaysCountdownSec = Math.Clamp(c.WorkBuddy.AlwaysCountdownSec, 0, 60);
-        if (string.IsNullOrWhiteSpace(c.Updates.Repo)) c.Updates.Repo = "ersinkoc/phonebox";
+        if (string.IsNullOrWhiteSpace(c.Updates.Repo)) c.Updates.Repo = "ChamupathiD/phonebox";
         c.Lan.Port = Math.Clamp(c.Lan.Port, 1024, 65535);
         c.Lan.ExtraHosts = Lan.NormalizeExtraHosts(c.Lan.ExtraHosts);
         c.Lan.BrowserHosts = PhoneBox.Agent.BrowserPanel.NormalizeHosts(c.Lan.BrowserHosts);

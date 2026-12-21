@@ -113,6 +113,10 @@ class MainActivity : Activity(), SensorEventListener {
     private val haVoiceTts by haVoiceTtsLazy
     private lateinit var link: AgentLink
     private lateinit var stream: AgentStream
+    private lateinit var lanDiscovery: LanDiscovery
+    private val discoveryExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "lan-discovery").apply { isDaemon = true }
+    }
     private val haVoiceRequestGate = Any()
     private val haVoiceRequests = mutableMapOf<Int, Future<*>>()
     private val haVoiceExecutor = Executors.newCachedThreadPool { r ->
@@ -552,6 +556,7 @@ class MainActivity : Activity(), SensorEventListener {
             val js = "window.onAgentStream && window.onAgentStream(${JSONObject.quote(event)}, ${JSONObject.quote(data)})"
             runOnUiThread { if (!destroyed) web.evaluateJavascript(js, null) }
         }
+        lanDiscovery = LanDiscovery(this) { host, port, fp -> onMdnsCandidate(host, port, fp) }
 
         web = createPanelWebView() ?: run { showWebViewFailure(); return }
         setContentView(web)
@@ -1185,6 +1190,7 @@ class MainActivity : Activity(), SensorEventListener {
         notifySystemTheme(web) // the phone's light/dark setting may have changed meanwhile
         link.searchesAutomatically = true // the automatic Wi-Fi search runs from here only, while the panel is on screen
         stream.start()
+        if (link.pairedPc() != null) lanDiscovery.start()
         // the phone's own music for the Now playing widget: told about every change while the panel is on screen, and
         // handed what is playing now (the page also asks once when it starts)
         PhoneMediaMonitor.clearReturnWatch()
@@ -1201,6 +1207,22 @@ class MainActivity : Activity(), SensorEventListener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == Dictation.PERMISSION_REQUEST)
             dictation.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+    }
+
+    private fun onMdnsCandidate(host: String, port: Int, fpPrefix: String?) {
+        if (destroyed) return
+        try {
+            discoveryExecutor.execute {
+                if (destroyed) return@execute
+                if (link.acceptDiscoveredHost(host, port, fpPrefix)) {
+                    Log.i("PhoneBox", "mDNS discovered paired host at $host:$port")
+                    stream.reconnectNow()
+                    runOnUiThread {
+                        if (!destroyed && hasWeb) web.evaluateJavascript("window.onMdnsHostFound && window.onMdnsHostFound()", null)
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {}
     }
 
     private fun pushPhoneMedia(json: String) {
@@ -1223,6 +1245,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (haVoiceTtsLazy.isInitialized()) haVoiceTts.stop()
         sensors?.unregisterListener(this)
         sensorHandler.removeCallbacks(lightFlush)
+        if (::lanDiscovery.isInitialized) lanDiscovery.stop()
         stream.stop()
         // WebView.onPause() leaves JavaScript running: tell the panel to stop polling and refreshing while nobody sees it
         if (hasWeb) {
@@ -1253,6 +1276,8 @@ class MainActivity : Activity(), SensorEventListener {
         if (appUpdateLazy.isInitialized()) { AppUpdate.onState = null; appUpdateLazy.value.close() }
         sensors?.unregisterListener(this)
         sensorHandler.removeCallbacks(lightFlush)
+        if (::lanDiscovery.isInitialized) lanDiscovery.stop()
+        discoveryExecutor.shutdownNow()
         stream.stop()
         endScreenPlayer()
         link.trackpadSocket.close()
@@ -2040,6 +2065,43 @@ class MainActivity : Activity(), SensorEventListener {
         fun minimizePanel(key: String) {
             if (!ok(key)) return
             runOnUiThread { moveTaskToBack(true) }
+        }
+
+        /** Tells the shell whether AMOLED pure-black disconnect/lock blackout is active so reconnect stays responsive. */
+        @JavascriptInterface
+        fun setAmoledBlackout(key: String, active: Boolean) {
+            if (!ok(key)) return
+            stream.setFastRetry(active)
+            if (active && !destroyed && link.pairedPc() != null) {
+                runOnUiThread { if (!destroyed) lanDiscovery.refresh() }
+            }
+        }
+
+        /** Immediately nudges mDNS discovery and wakes the live stream out of retry backoff. */
+        @JavascriptInterface
+        fun reconnectNow(key: String) {
+            if (!ok(key)) return
+            if (!destroyed && link.pairedPc() != null) {
+                runOnUiThread { if (!destroyed) lanDiscovery.refresh() }
+            }
+            stream.reconnectNow()
+        }
+
+        /** Explicitly exits the panel when the user confirms Hold-to-Exit: unpins if pinned, releases wake-lock, and finishes. */
+        @JavascriptInterface
+        fun exitApp(key: String) {
+            if (!ok(key)) return
+            runOnUiThread {
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val pinned = if (am == null) false
+                    else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_PINNED
+                    else @Suppress("DEPRECATION") am.isInLockTaskMode
+                if (pinned) runCatching { stopLockTask() }
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (::lanDiscovery.isInitialized) lanDiscovery.stop()
+                stream.stop()
+                finishAndRemoveTask()
+            }
         }
 
         /**

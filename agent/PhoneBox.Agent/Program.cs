@@ -196,6 +196,12 @@ builder.Services.AddSingleton<AdbAutoConnect>();
 builder.Services.AddSingleton<UsbTrust>();
 AddMonitor<AdbReverse>(builder.Services);
 AddMonitor<SessionLockMonitor>(builder.Services);
+if (lanCert is not null && activeLanPort is { } discoveryLanPort)
+    builder.Services.AddHostedService(sp => new LanDiscoveryService(
+        sp.GetRequiredService<ConfigStore>(),
+        discoveryLanPort,
+        Lan.Fingerprint(lanCert),
+        sp.GetRequiredService<ILogger<LanDiscoveryService>>()));
 AddMonitor<UpdateService>(builder.Services);
 AddMonitor<PrivacyMonitor>(builder.Services);
 AddMonitor<CalendarMonitor>(builder.Services);
@@ -553,6 +559,7 @@ app.MapGet("/api/lan", (ConfigStore cfg) => Results.Json(new
     portProblem = lanPortProblem,
     hosts = Lan.Addresses(cfg.Get().Lan.ExtraHosts),
     fingerprint = lanCert is null ? null : Lan.Fingerprint(lanCert),
+    discoverable = cfg.Get().Lan.Discoverable,
     // a new saved local port applies at the next start too (the page then waits for it there); a development agent
     // keeps its --port
     localPortRestart = endpoint.FromArgument || cfg.Get().Port == Port ? (int?)null : cfg.Get().Port,
@@ -999,8 +1006,8 @@ object State(IServiceProvider sp, long? ev, bool includeAndroid = true, string? 
         toggles = StateParts.Read("toggles", () => cfgNow is null ? null : Shortcuts.States(cfgNow, push, audioControl, () => audioNow)),
         cycles = StateParts.Read("cycles", () => cfgNow is null ? null : Shortcuts.CycleStates(cfgNow)),
         phoneMic = StateParts.Read("phoneMic", () => sp.GetRequiredService<PhoneMic>().PhoneState(phoneMicCaptured)),
-        // Windows "follow the computer lock": while the session is locked, a panel with Standby on lets go of its screen hold
-        sessionLocked = WindowsSessionState.Locked,
+        // Cross-platform host session lock / display sleep state: drives Standby on Windows/macOS and AMOLED blackout over Wi-Fi/USB
+        sessionLocked = HostSessionState.IsLocked(cfgNow),
     };
 }
 

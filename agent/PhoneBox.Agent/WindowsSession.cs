@@ -83,8 +83,11 @@ internal sealed class WindowsSessionPolicy(Func<bool> enabled, Func<bool> ending
     {
         // the state moves on at once; the phone calls below follow it, one at a time, and each one asks again what is
         // wanted by then: a sleep that was queued must not run after the unlock that came behind it
+        bool stateChanged;
         lock (_state)
         {
+            var beforeLocked = _locked;
+            var beforeSuspended = _suspended;
             switch (signal)
             {
                 case SessionSignal.Lock: _locked = true; break;
@@ -92,7 +95,9 @@ internal sealed class WindowsSessionPolicy(Func<bool> enabled, Func<bool> ending
                 case SessionSignal.Suspend: _suspended = true; break;
                 case SessionSignal.Resume: _suspended = false; break;
             }
+            stateChanged = _locked != beforeLocked || _suspended != beforeSuspended;
         }
+        if (stateChanged) StateSignal.Poke();
         try
         {
             if (signal == SessionSignal.Resume && ResumeSettle > TimeSpan.Zero) await Task.Delay(ResumeSettle, ct);
@@ -214,6 +219,9 @@ internal static class WindowsSessionState
 
     /// <summary>True while the option is on and the Windows session is locked (always false elsewhere).</summary>
     public static bool Locked => _active?.HoldsPanelDark == true;
+
+    /// <summary>True whenever the Windows session itself is locked, regardless of whether ADB follow-lock is on.</summary>
+    public static bool SessionLocked => _active?.Locked == true;
 }
 
 /// <summary>Runs <see cref="WindowsSessionPolicy"/> on the signals of <see cref="ISessionEventSource"/> for as long as the agent runs.</summary>

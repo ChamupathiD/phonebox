@@ -2723,6 +2723,49 @@ html body.night-text-white #night #nClock, html body.night-text-accent #night #n
 #torch { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 32; width: 100%; margin: 0; border: 0; border-radius: 0; background: #000; color: #4a3a33; display: flex; align-items: flex-end; justify-content: center; padding: 0 0 8vmin; font: inherit; font-size: 14px; }
 body.torch-screen #torch { background: #fff; color: #9ca3af; }
 
+/* ---------- AMOLED pure-black disconnect/lock standby ---------- */
+/* Pure #000000 keeps every OLED pixel physically off while the app stays awake in the foreground and auto-reconnects. */
+#amoledBlackout {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 35;
+  background: #000000; display: none; flex-direction: column; align-items: center; justify-content: flex-end;
+  padding: 0 20px max(22px, env(safe-area-inset-bottom)); box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent; user-select: none;
+}
+body.amoled-blackout #amoledBlackout { display: flex; }
+body.amoled-blackout #offline,
+body.amoled-blackout #wake,
+body.amoled-blackout #toast,
+body.amoled-blackout #navCard,
+body.amoled-blackout #navChip,
+body.amoled-blackout #pagePauseOverlay,
+body.amoled-blackout #minBtn,
+body.amoled-blackout .battery-reminder { display: none !important; }
+#amoledPeek {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px;
+  max-width: min(92vw, 560px); padding: 10px 14px; border-radius: 999px;
+  background: rgba(14, 14, 16, .94); border: 1px solid rgba(255, 255, 255, .1);
+  color: rgba(255, 255, 255, .58); font-size: 12.5px;
+}
+#amoledPeek[hidden] { display: none; }
+#amoledStatus { white-space: nowrap; padding: 0 4px; }
+.ab-actions { display: flex; align-items: center; gap: 8px; }
+.ab-btn {
+  position: relative; overflow: hidden; min-height: 36px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05);
+  color: rgba(255, 255, 255, .72); font: inherit; font-size: 12.5px; font-weight: 500;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+.ab-btn[hidden] { display: none; }
+.ab-btn:active { background: rgba(255, 255, 255, .12); }
+.ab-btn.danger, .ov-pc.danger { border-color: rgba(239, 68, 68, .35); color: #fca5a5; }
+.hold-exit { position: relative; overflow: hidden; }
+.hold-exit .ab-fill {
+  position: absolute; top: 0; left: 0; bottom: 0; width: 0%;
+  background: rgba(239, 68, 68, .35); pointer-events: none; transition: width 0s linear;
+}
+.hold-exit.holding .ab-fill { width: 100%; transition: width 1.4s linear; }
+.hold-exit .ab-label { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 5px; }
+
 /* OLED burn-in protection (Settings › Display): with pixel shift the panel steps a few pixels every 2 minutes and the
    night clock drifts; with idle dim a dark layer covers the panel until it is touched. */
 /* Default page padding is already large enough; custom page padding can be zero. */

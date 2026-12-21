@@ -289,6 +289,46 @@ class AgentLink(private val context: Context, private val onConnectedRouteChange
     }
 
     /**
+     * Accepts a LAN mDNS/Bonjour candidate ([host]:[port], optional [fpPrefix]) only if it matches a paired computer
+     * AND passes a full pinned TLS certificate handshake. Never sends any bearer token during verification.
+     * Returns true when a paired computer's reachable host was updated so the caller can wake the live stream at once.
+     */
+    fun acceptDiscoveredHost(host: String, port: Int, fpPrefix: String?): Boolean {
+        if (closed || !isPrivateDiscoveryIpv4(host) || port !in 1024..65535) return false
+        val ordered = buildList {
+            activePc()?.let { add(it) }
+            pcs.filter { it.id != activePc()?.id }.forEach { add(it) }
+        }
+        val candidates = ordered.filter { pc ->
+            pc.port == port && (fpPrefix == null || pc.id.lowercase().startsWith(fpPrefix.lowercase()))
+        }
+        if (candidates.isEmpty()) return false
+        for (pc in candidates) {
+            if (pc.id == activePc()?.id && route == Route.WIFI && prefs.getString(foundKey(pc.id), null) == host) {
+                return false
+            }
+            val factory = pinnedFactory(pc.id)
+            if (!answersAs(host, port, factory, null)) continue
+            synchronized(pcsLock) {
+                if (closed || !stillPaired(pc.id)) return false
+                prefs.edit().putString(foundKey(pc.id), host).apply()
+            }
+            preferredHosts.forget(pc.id)
+            if (activePc()?.id == pc.id) trackpadSocket.close()
+            return true
+        }
+        return false
+    }
+
+    private fun isPrivateDiscoveryIpv4(host: String): Boolean {
+        val parts = host.trim().split('.')
+        if (parts.size != 4) return false
+        val o = parts.map { it.toIntOrNull() ?: return false }
+        if (o.any { it !in 0..255 }) return false
+        return o[0] == 10 || (o[0] == 172 && o[1] in 16..31) || (o[0] == 192 && o[1] == 168) || (o[0] == 100 && o[1] in 64..127)
+    }
+
+    /**
      * Starts a search for [pc] unless one is running. An automatic search waits for [SearchBackOff]; one the user
      * asked for does not. Returns the search running for [pc] (new or already running), or null when none is.
      */

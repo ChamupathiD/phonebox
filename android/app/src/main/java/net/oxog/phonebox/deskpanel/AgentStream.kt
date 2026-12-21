@@ -46,11 +46,25 @@ class AgentStream(
 
     private val gate = Any()
     @Volatile private var running = false
+    @Volatile private var fastRetry = false
     // each start() / stop() advances generation; a thread from an earlier one (still connecting or closing)
     // sees the change and ends without touching replacement state or firing post-stop callbacks
     @Volatile private var generation = 0
     @Volatile private var current: Closeable? = null
     private var thread: Thread? = null
+
+    /** Caps retry backoff at [FAST_RETRY_MAX_MS] while AMOLED blackout keeps the app awake waiting for reconnect. */
+    fun setFastRetry(on: Boolean) {
+        val changed = fastRetry != on
+        fastRetry = on
+        if (changed && on) reconnectNow()
+    }
+
+    /** Wakes a sleeping backoff wait so the next connection attempt happens immediately. */
+    fun reconnectNow() {
+        val worker = synchronized(gate) { if (running && current == null) thread else null }
+        worker?.interrupt()
+    }
 
     fun start() {
         val worker: Thread
@@ -168,7 +182,8 @@ class AgentStream(
             // under the gate, like dispatch: stop() then waits for a report in flight, and none is made after it returns (a late
             // one would overwrite the state of a stopped or replacement stream). [onFailure] must not block either.
             else if (failed) synchronized(gate) { if (alive()) onFailure?.invoke(failedWith) }
-            val wait = retryWait(opened, failedWith, failures, retryMinMs, retryMaxMs, refusedRetryMs)
+            val effectiveMax = if (fastRetry) minOf(retryMaxMs, FAST_RETRY_MAX_MS) else retryMaxMs
+            val wait = retryWait(opened, failedWith, failures, retryMinMs, effectiveMax, refusedRetryMs)
             if (!opened) failures++
             if (alive()) try { Thread.sleep(wait) } catch (_: InterruptedException) {}
         }
@@ -185,6 +200,9 @@ class AgentStream(
 
         /** How long the panel's stream stays on Wi-Fi before it looks for USB again. */
         const val WIFI_ROTATE_MS = 60_000L
+
+        /** Upper bound on retry backoff during AMOLED blackout so waking the computer reconnects almost instantly. */
+        const val FAST_RETRY_MAX_MS = 4_000L
 
         /**
          * The value of an SSE `id:` line, or null when it is not one this app sends back: the agent numbers its events in
