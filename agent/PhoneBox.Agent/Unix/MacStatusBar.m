@@ -196,11 +196,13 @@ static BOOL pbIsDarkAppearance(NSAppearance *appearance) {
 
 @implementation PBQuickTile {
     NSView *_circle;
+    NSView *_circleGlass;
     NSImageView *_iconView;
     NSTextField *_label;
     NSTrackingArea *_tracking;
     BOOL _hovered;
     BOOL _pressed;
+    BOOL _usesNativeGlass;
     NSString *_symbol;
     NSString *_fallbackSymbol;
 }
@@ -216,17 +218,37 @@ static BOOL pbIsDarkAppearance(NSAppearance *appearance) {
         CGFloat cx = floor((frame.size.width - circleD) * 0.5);
         CGFloat cy = frame.size.height - circleD - 2.0;
 
-        _circle = [[NSView alloc] initWithFrame:NSMakeRect(cx, cy, circleD, circleD)];
-        _circle.wantsLayer = YES;
-        _circle.layer.cornerRadius = circleD * 0.5;
-        _circle.layer.masksToBounds = YES;
-        [self addSubview:_circle];
-
         _iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(11.0, 11.0, 28.0, 28.0)];
         _iconView.imageScaling = NSImageScaleProportionallyDown;
         _iconView.imageAlignment = NSImageAlignCenter;
         _iconView.image = pbSymbolImage(_symbol, _fallbackSymbol, 19.0, NSFontWeightMedium);
-        [_circle addSubview:_iconView];
+
+#if defined(__MAC_26_0)
+        if (@available(macOS 26.0, *)) {
+            NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:NSMakeRect(cx, cy, circleD, circleD)];
+            glass.style = NSGlassEffectViewStyleRegular;
+            glass.cornerRadius = circleD * 0.5;
+            if (@available(macOS 27.0, *)) {
+                glass.effectIsInteractive = YES;
+            }
+            NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, circleD, circleD)];
+            [content addSubview:_iconView];
+            glass.contentView = content;
+            _circleGlass = glass;
+            _circle = glass;
+            _usesNativeGlass = YES;
+            [self addSubview:glass];
+        }
+#endif
+        if (!_usesNativeGlass) {
+            _circle = [[NSView alloc] initWithFrame:NSMakeRect(cx, cy, circleD, circleD)];
+            _circle.wantsLayer = YES;
+            _circle.layer.cornerRadius = circleD * 0.5;
+            _circle.layer.masksToBounds = YES;
+            _circle.layer.borderWidth = 0.75;
+            [_circle addSubview:_iconView];
+            [self addSubview:_circle];
+        }
 
         _label = [NSTextField wrappingLabelWithString:[NSString stringWithUTF8String:spec.label]];
         _label.frame = NSMakeRect(1.0, 0.0, frame.size.width - 2.0, 30.0);
@@ -269,23 +291,57 @@ static BOOL pbIsDarkAppearance(NSAppearance *appearance) {
 
 - (void)updateAppearance {
     BOOL dark = pbIsDarkAppearance(self.effectiveAppearance);
-    NSColor *bg;
     NSColor *tint;
+
+#if defined(__MAC_26_0)
+    if (_usesNativeGlass) {
+        if (@available(macOS 26.0, *)) {
+            NSGlassEffectView *glass = (NSGlassEffectView *)_circleGlass;
+            if (_active) {
+                glass.tintColor = _pressed
+                    ? [NSColor colorWithSRGBRed:0.06 green:0.38 blue:0.88 alpha:0.92]
+                    : (_hovered ? [NSColor colorWithSRGBRed:0.16 green:0.54 blue:1.0 alpha:0.94]
+                                : [NSColor colorWithSRGBRed:0.10 green:0.46 blue:0.98 alpha:0.88]);
+                tint = [NSColor whiteColor];
+            } else {
+                if (_pressed) {
+                    glass.tintColor = [NSColor colorWithWhite:(dark ? 1.0 : 0.0) alpha:0.18];
+                } else if (_hovered) {
+                    glass.tintColor = [NSColor colorWithWhite:(dark ? 1.0 : 0.0) alpha:0.10];
+                } else {
+                    glass.tintColor = nil;
+                }
+                tint = dark ? [NSColor colorWithWhite:0.97 alpha:0.94] : [NSColor colorWithWhite:0.10 alpha:0.92];
+            }
+            _iconView.contentTintColor = tint;
+            if (_actionId == 9) {
+                NSString *sym = _active ? @"eye.slash.fill" : @"eye.fill";
+                _iconView.image = pbSymbolImage(sym, @"eye", 19.0, NSFontWeightMedium);
+            }
+            return;
+        }
+    }
+#endif
+
+    NSColor *bg;
     if (_active) {
         bg = _pressed
             ? [NSColor colorWithSRGBRed:0.10 green:0.38 blue:0.86 alpha:1.0]
             : (_hovered ? [NSColor colorWithSRGBRed:0.20 green:0.52 blue:1.0 alpha:1.0]
                         : [NSColor colorWithSRGBRed:0.14 green:0.46 blue:0.96 alpha:1.0]);
         tint = [NSColor whiteColor];
+        _circle.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.28].CGColor;
     } else {
         if (dark) {
             CGFloat a = _pressed ? 0.28 : (_hovered ? 0.21 : 0.13);
             bg = [NSColor colorWithWhite:1.0 alpha:a];
             tint = [NSColor colorWithWhite:0.96 alpha:0.92];
+            _circle.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.18].CGColor;
         } else {
             CGFloat a = _pressed ? 0.18 : (_hovered ? 0.13 : 0.08);
             bg = [NSColor colorWithWhite:0.0 alpha:a];
             tint = [NSColor colorWithWhite:0.12 alpha:0.90];
+            _circle.layer.borderColor = [NSColor colorWithWhite:0.0 alpha:0.10].CGColor;
         }
     }
     _circle.layer.backgroundColor = bg.CGColor;
@@ -490,11 +546,31 @@ static CGEventRef pbKeyboardTapCallback(CGEventTapProxy proxy, CGEventType type,
     CGFloat height = 368.0;
 
     NSViewController *vc = [[NSViewController alloc] init];
-    NSVisualEffectView *root = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
-    root.material = NSVisualEffectMaterialPopover;
-    root.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    root.state = NSVisualEffectStateActive;
-    vc.view = root;
+    NSView *root = nil;
+
+#if defined(__MAC_26_0)
+    if (@available(macOS 26.0, *)) {
+        // Native macOS Liquid Glass backdrop + batched glass container for all 15 circular tiles.
+        NSGlassEffectView *outerGlass = [[NSGlassEffectView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+        outerGlass.style = NSGlassEffectViewStyleRegular;
+        outerGlass.cornerRadius = 20.0;
+        NSGlassEffectContainerView *container = [[NSGlassEffectContainerView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+        container.spacing = 12.0;
+        NSView *inner = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+        container.contentView = inner;
+        outerGlass.contentView = container;
+        vc.view = outerGlass;
+        root = inner;
+    }
+#endif
+    if (!root) {
+        NSVisualEffectView *vev = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+        vev.material = NSVisualEffectMaterialPopover;
+        vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        vev.state = NSVisualEffectStateActive;
+        vc.view = vev;
+        root = vev;
+    }
 
     // Header bar (top 48px)
     CGFloat y = height - 34.0;
@@ -925,11 +1001,26 @@ static NSString *pbOptStr(const char *s) {
     panel.releasedWhenClosed = NO;
     panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
 
-    NSVisualEffectView *bg = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, pw, ph)];
-    bg.material = NSVisualEffectMaterialHUDWindow;
-    bg.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    bg.state = NSVisualEffectStateActive;
-    panel.contentView = bg;
+    NSView *bg = nil;
+#if defined(__MAC_26_0)
+    if (@available(macOS 26.0, *)) {
+        NSGlassEffectView *glassHud = [[NSGlassEffectView alloc] initWithFrame:NSMakeRect(0, 0, pw, ph)];
+        glassHud.style = NSGlassEffectViewStyleRegular;
+        glassHud.cornerRadius = 18.0;
+        NSView *inner = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, pw, ph)];
+        glassHud.contentView = inner;
+        panel.contentView = glassHud;
+        bg = inner;
+    }
+#endif
+    if (!bg) {
+        NSVisualEffectView *vev = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, pw, ph)];
+        vev.material = NSVisualEffectMaterialHUDWindow;
+        vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        vev.state = NSVisualEffectStateActive;
+        panel.contentView = vev;
+        bg = vev;
+    }
 
     NSTextField *title = [NSTextField labelWithString:@"Keyboard Cleaning Mode"];
     title.frame = NSMakeRect(20, ph - 44, pw - 40, 22);

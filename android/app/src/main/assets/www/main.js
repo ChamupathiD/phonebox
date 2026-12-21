@@ -3203,6 +3203,7 @@ export function buildLayout() {
       const box = h('div', `w w-${typeClass(w.type)}${def.bare ? ' bare' : ' card'}`);
       const appearance = PhoneBoxAppearance.resolve(cfg.display?.appearance, p.appearance, w.appearance);
       box.style.gridArea = `${at.y + 1} / ${at.x + 1} / span ${at.h} / span ${at.w}`;
+      box.style.setProperty('--wi', String(Math.min(grid.children.length, 7)));
       box.dataset.wid = w.id; // card-edit.js finds the saved widget by it
       grid.appendChild(box);
       const ctx = { page: p, w, o: w.options || {}, box, appearance, at, reflow: () => reflowPage(pi) };
@@ -3644,6 +3645,7 @@ export function reflowPage(pi) {
 export function updateDots() {
   $('dots').querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i === curPage));
   $('dots').querySelectorAll('.dot').forEach((d, i) => d.classList.toggle('on', i === curPage));
+  syncRotationProgress();
 }
 
 export let snapTimer = 0;
@@ -3742,10 +3744,57 @@ export function ringSettle() {
 
 let rotAt = Date.now(); // when automatic rotation last counted from (its own step or any page change)
 let pageJumping = false, pageJumpGen = 0, pageJumpTarget = -1, pageJumpOut = null;   // a fade/zoom jump (below) is running
+let slideRaf = 0;
+let enterTimer = 0;
 /** Where relative navigation counts from: the page a running jump is heading to, else the page showing. */
 const navBase = () => pageJumpTarget >= 0 ? pageJumpTarget : curPage;
-/** Drops a pending fade/zoom jump: its out-animation is cancelled and its landing invalidated by generation. */
+/** Stops any programmatic smooth glide immediately (e.g. when a finger touches the pager). */
+function cancelSmoothSlide() {
+  if (!slideRaf) return;
+  cancelAnimationFrame(slideRaf);
+  slideRaf = 0;
+  pager.style.scrollSnapType = '';
+}
+/** Fluid quartic ease-out horizontal scroll between pages on the GPU scroll layer. */
+function smoothSlideTo(targetLeft, durationMs = 520) {
+  cancelSmoothSlide();
+  const startLeft = pager.scrollLeft;
+  const delta = targetLeft - startLeft;
+  if (Math.abs(delta) < 1) {
+    pager.scrollLeft = targetLeft;
+    onScroll();
+    ringSettle();
+    return;
+  }
+  pager.style.scrollSnapType = 'none';
+  const t0 = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, (now - t0) / durationMs);
+    const ease = 1 - Math.pow(1 - t, 4);
+    pager.scrollLeft = startLeft + delta * ease;
+    if (t < 1) {
+      slideRaf = requestAnimationFrame(step);
+    } else {
+      slideRaf = 0;
+      pager.scrollLeft = targetLeft;
+      onScroll();
+      clearTimeout(snapTimer);
+      snapTimer = setTimeout(() => { pager.style.scrollSnapType = ''; ringSettle(); }, 80);
+    }
+  };
+  slideRaf = requestAnimationFrame(step);
+}
+/** Triggers a subtle staggered card micro-spring entrance on the newly active page. */
+function triggerPageEnter(sec) {
+  if (!sec || scrollBehavior() !== 'smooth') return;
+  clearTimeout(enterTimer);
+  for (const child of pager.children) child.classList.remove('page-enter');
+  sec.classList.add('page-enter');
+  enterTimer = setTimeout(() => sec.classList.remove('page-enter'), 680);
+}
+/** Drops a pending fade/zoom jump or smooth slide: its animation is cancelled and its landing invalidated. */
 function cancelPageJump() {
+  cancelSmoothSlide();
   pageJumpGen++;
   pageJumping = false;
   pageJumpTarget = -1;
@@ -3807,15 +3856,15 @@ export function goPage(i, instant = false, raw = false, auto = false) {
         return;
       }
       jump();
-      const back = pager.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: 'scale(.96)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-        { duration: 180, easing: 'ease-out' });
+      const back = pager.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: 'scale(.95)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+        { duration: 260, easing: 'cubic-bezier(.22, 1, .36, 1)' });
       out.cancel();
       whenDone(back, () => { if (gen === pageJumpGen) { pageJumping = false; pageJumpTarget = -1; pageJumpOut = null; ringSettle(); } });
     };
     whenDone(out, swap);
     return;
   }
-  if (!instant && scrollBehavior() === 'smooth') { cancelPageJump(); pager.scrollTo({ left: slotOf(i) * pageWidth(), behavior: 'smooth' }); return; }
+  if (!instant && scrollBehavior() === 'smooth') { cancelPageJump(); smoothSlideTo(slotOf(i) * pageWidth(), auto ? 620 : 480); return; }
   cancelPageJump();
   jump();
 }
@@ -4062,11 +4111,26 @@ export function rotationDue(now = Date.now()) {
   if (navQueue.length) return null;
   if ($('approval') && !$('approval').hidden) return null;
   if (sheet || !$('overview').hidden) return null;
-  if (nightOn) return null;
+  if (nightOn || amoledBlackoutOn) return null;
   if (now - Math.max(lastUserTouch, lastFrameTouch) < (d.touchGraceSec ?? 20) * 1000) return null;
   const list = rotationPages();
   if (!list) return null;
   return list[(list.indexOf(pages[curPage]?.id) + 1) % list.length];
+}
+/** Updates the sleek auto-slide progress sweep on the active page dot (zero extra timers). */
+function syncRotationProgress(now = Date.now()) {
+  const dots = $('dots');
+  if (!dots) return;
+  const d = dsp();
+  const active = !PREVIEW && !!d.rotationEnabled && !pagePaused && !nightOn && !amoledBlackoutOn
+    && !(rulesPaused && rulesPaused > now) && !!rotationPages();
+  dots.classList.toggle('rot-active', active);
+  if (!active) { dots.style.removeProperty('--rot-p'); return; }
+  const sec = Math.min(3600, Math.max(5, +d.rotationSec || 15));
+  const dwell = d.minDwellSec ?? 15;
+  const periodMs = Math.max(sec * 1000, dwell > 0 ? dwell * 1000 : 0);
+  const pct = Math.min(1, Math.max(0, now - rotAt) / Math.max(1000, periodMs));
+  dots.style.setProperty('--rot-p', pct.toFixed(3));
 }
 /** Rotation is set to step on its own (single skips still apply per step). While the rules are paused from the
  * overview it doesn't step, so it doesn't keep the idle return from taking the panel home either. */
@@ -4078,12 +4142,27 @@ function rotationArmed(now = Date.now()) {
   return rotationPages() !== null;
 }
 export function rotationTick(now = Date.now()) {
+  syncRotationProgress(now);
   const id = rotationDue(now);
   if (id == null) return false;
   const i = pages.findIndex((p) => p.id === id);
   if (i < 0 || i === curPage) return false;
   rotAt = now;
-  goPage(i, true);
+  syncRotationProgress(now);
+  if (scrollBehavior() === 'auto' || pageAnimation() !== 'slide') {
+    goPage(i, false, false, true);
+    return true;
+  }
+  if (ringOn()) {
+    ringCenter();
+    goPage(i, false, false, true);
+    return true;
+  }
+  if (slotGap(i, curPage) === 1) {
+    goPage(i, false, false, true);
+    return true;
+  }
+  wrapTo(i, 1, true);
   return true;
 }
 setInterval(rotationTick, 1000);
@@ -4182,6 +4261,7 @@ export function onScroll() {
   updateDots();
   flashTitle();
   setActive();
+  if (prev >= 0 && p !== prev) triggerPageEnter(pager.children[p]);
   syncArtTint(); // a page may have its own album art tint
   if (sheet) closeSheet();
   if (pageOf('procs')) loadProcs();
@@ -4702,19 +4782,20 @@ let wrapping = false;
  * every page, so the jump stays instant, and the page slides out and the other one in, in the swipe's direction, so it
  * doesn't look like a cut (#956). No slide with reduced motion.
  */
-function wrapTo(i, dir) {
+function wrapTo(i, dir, silent = false) {
   if (wrapping) return;
-  haptic();
+  if (!silent) haptic();
   if (scrollBehavior() === 'auto' || typeof pager.animate !== 'function') { goPage(i, true); return; }
   wrapping = true;
-  const at = (s) => `translateX(${s * 8}%)`;
+  const outT = `translate3d(${-dir * 10}%, 0, 0) scale(.985)`;
+  const inT = `translate3d(${dir * 12}%, 0, 0) scale(.985)`;
   // forwards, so the old page stays out of view until the new one starts to come in
-  const out = pager.animate([{ transform: 'none', opacity: 1 }, { transform: at(-dir), opacity: 0 }],
-    { duration: 120, easing: 'ease-in', fill: 'forwards' });
+  const out = pager.animate([{ transform: 'none', opacity: 1 }, { transform: outT, opacity: 0 }],
+    { duration: 180, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
   const swap = () => {
     goPage(i, true, true);   // raw: wrapTo's own out/in slide above is the transition here
-    const back = pager.animate([{ transform: at(dir), opacity: 0 }, { transform: 'none', opacity: 1 }],
-      { duration: 180, easing: 'ease-out' });
+    const back = pager.animate([{ transform: inT, opacity: 0 }, { transform: 'none', opacity: 1 }],
+      { duration: 340, easing: 'cubic-bezier(.22, 1, .36, 1)' });
     out.cancel();
     whenDone(back, () => { wrapping = false; ringSettle(); });
   };

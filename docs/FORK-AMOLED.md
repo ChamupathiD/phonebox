@@ -39,6 +39,11 @@ No second status-bar utility needed—`PhoneBox.app` renders live macOS system s
   - Row 2: **Keep Screen On** (native IOKit `IOPMAssertion`, zero extra processes), **Screen Saver**, **Clean Screen** (pure-black fullscreen overlay, `Esc 3×` to exit), **Clean Keyboard** (modal Unlock HUD + global `CGEventTap` when Accessibility is granted), **Hide Desktop Files**
   - Row 3: **Hide Dock**, **Hide Notch** (native click-through pure-black menu bar backdrop across Spaces), **Auto Hide MenuBar**, **Empty Trash** (with confirmation), **Lock Dock**
 - **Right-click Menu:** Instant access to Settings, Updates, Restart, Logs, Config Folder, Start at Login, and Quit.
+- **Native macOS Liquid Glass:** Uses Apple's `NSGlassEffectView` + `NSGlassEffectContainerView` (`effectIsInteractive` on macOS 27+) for the status bar popover and 15 circular quick-toggle orbs, with automatic `NSVisualEffectView` fallback on older macOS releases.
+
+### 6. Fluid Auto-Sliding Pages & Liquid Glass Android Panel
+- **Silky Automatic Page Sliding:** Automatic page rotation (`rotationEnabled: true`, `rotationSec: 12`, `ringPages: true` by default) glides continuously forward across all pages using a GPU-friendly quartic ease-out animation (never jarring snap cuts), pauses automatically when touched, in night mode, or during AMOLED blackout, and displays a subtle live progress sweep inside the active Liquid Glass page dot.
+- **macOS-Inspired Liquid Glass on Android:** Optical specular rims, curved top-lens highlights, translucent dark-glass depth over pure `#000000` AMOLED borders, frosted floating navigation pills (`backdrop-filter`), staggered card micro-spring entrances, and smooth spring-eased metric bars, gauges, and album-art transitions—all respecting e-ink and `prefers-reduced-motion`.
 
 ### 6. Low-Resource Efficiency Architecture
 - **One Shared Telemetry Loop:** The Android panel and macOS menu bar read the same `SystemMonitor` snapshot (Mach `host_statistics`, `host_statistics64`, `sysctl NET_RT_IFLIST2` — zero subprocesses in the hot loop).

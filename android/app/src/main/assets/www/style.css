@@ -3947,3 +3947,205 @@ body.card-edit .grid > .w { overflow: visible; }
 #minBtn:active { opacity: .95; transform: scale(.92); }
 #minBtn .ico { width: 14px; height: 14px; }
 body.controls-top #minBtn { bottom: auto; top: max(28px, calc(env(safe-area-inset-top, 0px) + 26px)); }
+
+/* ---------- Fluid Motion & Polished Surface Layer ---------- */
+:root {
+  --spring: cubic-bezier(.22, 1, .36, 1);
+}
+
+/* Luminous dark-glass card depth on AMOLED and dark themes (preserves quiet/white/e-ink themes) */
+body:not([data-theme="white"]):not([data-theme="umber"]):not([data-theme="slate"]):not(.e-ink) .card {
+  background-image: linear-gradient(165deg, rgba(255, 255, 255, .055) 0%, rgba(255, 255, 255, .01) 48%, rgba(0, 0, 0, .06) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .085), 0 8px 24px rgba(0, 0, 0, .28);
+  transition: border-color .28s var(--spring), background-color .28s var(--spring), box-shadow .28s var(--spring);
+}
+body[data-theme="amoled"]:not(.e-ink) {
+  --bg: #000000;
+  --card-alpha: .048;
+  --line: rgba(255, 255, 255, .11);
+}
+body[data-theme="amoled"]:not(.e-ink) .card {
+  background-color: #060709;
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, .065) 0%, rgba(255, 255, 255, .016) 50%, rgba(0, 0, 0, .18) 100%);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, .20), 0 12px 32px rgba(0, 0, 0, .82);
+}
+/* Apple StandBy pure-black AMOLED hero typography, luminous coral date, and Night StandBy red mode */
+body[data-theme="amoled"]:not(.e-ink) .w-clock .clock {
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  color: #f8fafc;
+  text-shadow: 0 2px 24px rgba(255, 255, 255, .08);
+}
+body[data-theme="amoled"]:not(.e-ink) .w-clock .date {
+  color: #ff6250;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+body[data-theme="amoled"]:not(.e-ink) .w-clock .clock :is(.sec, .ap) {
+  color: rgba(255, 255, 255, .56);
+  font-weight: 600;
+}
+body[data-theme="amoled"]:not(.e-ink) :is(.t-val b, .g-val, .s-main b, .q-pct, .wx-temp) {
+  font-weight: 600;
+}
+body[data-theme="amoled"]:not(.e-ink):not(.night-text-white):not(.night-text-accent) #night,
+body[data-theme="amoled"]:not(.e-ink):not(.night-text-white):not(.night-text-accent) #torch {
+  background: #000000;
+  color: #d9382e;
+}
+body[data-theme="amoled"]:not(.e-ink) #nClock {
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  text-shadow: 0 0 28px color-mix(in srgb, currentColor 24%, transparent);
+}
+body[data-theme="amoled"]:not(.e-ink) #nDate {
+  font-weight: 600;
+  opacity: .84;
+}
+body[data-theme="amoled"]:not(.e-ink) #nTorch,
+body[data-theme="amoled"]:not(.e-ink) #nAodExit {
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+body[data-theme="amoled"]:not(.e-ink) #dots:not(.pagebar) {
+  background: linear-gradient(160deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .025)), rgba(8, 9, 12, .78);
+  border-color: rgba(255, 255, 255, .14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .82), inset 0 1px 0 rgba(255, 255, 255, .24);
+}
+body[data-theme="amoled"]:not(.e-ink) #overview:not([hidden]) {
+  background: #000000;
+}
+body[data-theme="amoled"]:not(.e-ink) .ov-tile {
+  background: linear-gradient(155deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, .02)), #060709;
+  border-color: rgba(255, 255, 255, .14);
+}
+body.no-shadows .card { box-shadow: none !important; }
+
+/* Subtle GPU-composited staggered micro-spring when landing on a new page */
+@keyframes pb-card-enter {
+  from { opacity: .68; transform: translate3d(0, 9px, 0) scale(.985); }
+  to   { opacity: 1;   transform: translate3d(0, 0, 0) scale(1); }
+}
+.page.page-enter .grid > .w {
+  animation: pb-card-enter 420ms var(--spring) both;
+  animation-delay: calc(var(--wi, 0) * 26ms);
+}
+
+/* Fluid metric bars, circular gauges, clock colon, and album art settle */
+.track {
+  background: rgba(255, 255, 255, .085);
+}
+.track i {
+  transition: width .75s var(--spring);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--c, var(--cpu)) 82%, transparent), var(--c, var(--cpu)));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--c, var(--cpu)) 42%, transparent);
+}
+.g-dial .fg, .q-dial .fg {
+  transition: stroke-dashoffset .85s var(--spring);
+}
+.clock .colon {
+  transition: opacity .35s ease;
+}
+.art-wrap img {
+  transform: scale(1.045);
+  transition: opacity .55s ease, transform .65s var(--spring);
+}
+.art-wrap img.on {
+  transform: scale(1);
+}
+
+/* Tactile spring interactions on buttons, keys, tiles, and session rows */
+.key, .ov-tile, .ic, .nv-btn, .sess, .mini-btn, .ov-pc, #dots .dot {
+  transition: transform .22s var(--spring), background .22s ease, border-color .22s ease, box-shadow .22s ease, color .2s ease;
+}
+.key:active, .ov-tile:active, .sess:active {
+  transform: scale(.96);
+}
+.ic:active {
+  transform: scale(.86);
+}
+
+/* Frosted Liquid Glass floating chrome: page title pill, dots capsule, toasts, and overlays */
+#ptitle {
+  background: linear-gradient(160deg, rgba(255, 255, 255, .15), rgba(255, 255, 255, .05));
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, .24);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .46), inset 0 1px 0.5px rgba(255, 255, 255, .38), inset 0 -1px 0 rgba(255, 255, 255, .1);
+  transform: translate(-50%, -10px) scale(.96);
+  transition: opacity .28s ease, transform .36s var(--spring);
+}
+#ptitle.on {
+  transform: translate(-50%, 0) scale(1);
+}
+body:not([data-theme="white"]):not(.e-ink) #dots:not(.pagebar) {
+  bottom: 4px;
+  padding: 1px 8px 1px 5px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .32);
+}
+body:not([data-theme="white"]):not(.e-ink) :is(#navCard, #navChip, .toast, .session-panel) {
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border-color: rgba(255, 255, 255, .22);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, .52), inset 0 1px 0 rgba(255, 255, 255, .3);
+}
+#navCard, #navChip, .toast {
+  transition: opacity .3s ease, transform .42s var(--spring);
+}
+@keyframes pb-ov-in {
+  from { opacity: 0; transform: scale(.97); }
+  to   { opacity: 1; transform: scale(1); }
+}
+#overview:not([hidden]) {
+  background: radial-gradient(60% 60% at 50% 10%, rgba(56, 189, 248, .12), transparent 70%), rgba(4, 6, 10, .92);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  animation: pb-ov-in 260ms var(--spring) both;
+}
+body:not([data-theme="white"]):not(.e-ink) .ov-tile {
+  background: linear-gradient(155deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, .03));
+  border-color: rgba(255, 255, 255, .16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 8px 22px rgba(0, 0, 0, .35);
+}
+
+/* Sleek page dots with fluid width morph + auto-slide progress sweep inside active pill */
+#dots i {
+  position: relative;
+  overflow: hidden;
+  transition: width .35s var(--spring), background .28s ease, transform .2s var(--spring);
+}
+#dots.rot-active i.on {
+  width: 24px;
+  background: rgba(255, 255, 255, .24);
+}
+#dots.rot-active i.on::after {
+  content: "";
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--accent, #2dd4bf) 65%, white);
+  transform-origin: left center;
+  transform: scaleX(var(--rot-p, 0));
+  transition: transform 1s linear;
+}
+html[dir="rtl"] #dots.rot-active i.on::after {
+  transform-origin: right center;
+}
+
+/* Disable all added motion and glow cleanly on e-ink or reduced motion */
+body.e-ink .page.page-enter .grid > .w,
+body.e-ink #overview:not([hidden]) { animation: none !important; }
+body.e-ink .track i { box-shadow: none; background-image: none; }
+body.e-ink .art-wrap img { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .page.page-enter .grid > .w,
+  #overview:not([hidden]) { animation: none !important; }
+  .track i, .g-dial .fg, .q-dial .fg, .art-wrap img, #dots i, #dots.rot-active i.on::after,
+  #ptitle, #navCard, #navChip, .toast, .key, .ov-tile, .ic, .nv-btn, .sess {
+    transition: none !important;
+  }
+  .art-wrap img { transform: none; }
+}
