@@ -31,7 +31,8 @@ public sealed record PcSnapshot(double? Cpu, double? CpuTemp, string CpuName, do
     IReadOnlyList<GpuInfo>? Gpus = null, double? CpuPower = null, long Seq = 0, string? RunId = null,
     IReadOnlyList<CpuCoreReading>? CpuCores = null, double? CpuCoreMaxLoad = null,
     double? CpuCoreVoltage = null, double? CpuCoresPower = null, double? SwapUsedGb = null, double? SwapTotalGb = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcBatteryReading? Battery = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcBatteryReading? Battery = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MacPowerSnapshot? Power = null);
 
 /// <summary>Samples CPU, RAM, network, disk and GPU metrics once a second.</summary>
 public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStore? config = null) : BackgroundService
@@ -64,6 +65,8 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
 #else
     public string? LhmStatus => null;
     public string? SensorSource => null;
+    private readonly MacPowerMonitor? _macPower = OperatingSystem.IsMacOS() ? new MacPowerMonitor() : null;
+    internal MacPowerMonitor? MacPower => _macPower;
 #endif
 
     public PcSnapshot? Snapshot() => _snap;
@@ -71,6 +74,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
     // Environment.TickCount64 when a panel last read a sample; far enough back to read as "never" without overflowing
     private long _lastRead = long.MinValue / 2;
     private volatile bool _statusBarActive;
+    private volatile bool _statusBarPopoverOpen;
     private readonly object _wakeLock = new();
     private CancellationTokenSource _wakeCts = new();
 
@@ -82,6 +86,18 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         {
             var prev = _statusBarActive;
             _statusBarActive = value;
+            if (value && !prev) Wake();
+        }
+    }
+
+    /// <summary>True while the macOS menu bar popover is open (forces immediate fresh power/stats reads).</summary>
+    internal bool StatusBarPopoverOpen
+    {
+        get => _statusBarPopoverOpen;
+        set
+        {
+            var prev = _statusBarPopoverOpen;
+            _statusBarPopoverOpen = value;
             if (value && !prev) Wake();
         }
     }
@@ -111,6 +127,9 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
     public override void Dispose()
     {
         lock (_wakeLock) { try { _wakeCts.Dispose(); } catch { } }
+#if !WINDOWS
+        _macPower?.Dispose();
+#endif
         base.Dispose();
     }
 
@@ -205,12 +224,31 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         var lastSwap = Swap();
         var lastSampleAt = Environment.TickCount64;
 
+        // Prime initial snapshot on macOS so menu bar shows live Power/SSD/MEM immediately on launch.
+#if !WINDOWS
+        if (_macPower is not null)
+        {
+            _disks = ReadDisks();
+            lastDiskRead = Environment.TickCount64;
+            var initialPower = _macPower.Sample();
+            const double GbInit = 1024d * 1024 * 1024;
+            PublishSample(new PcSnapshot(
+                Cpu: null, CpuTemp: _cpuTemp, CpuName: _cpuName,
+                RamUsedGb: Math.Round(lastMem.Used / GbInit, 1), RamTotalGb: Math.Round(lastMem.Total / GbInit, 1),
+                Gpu: null, NetDownBps: 0, NetUpBps: 0, Disks: _disks, UptimeSec: UptimeSeconds(),
+                SwapUsedGb: SwapGb(lastSwap.Used, lastSwap.Total).Used,
+                SwapTotalGb: SwapGb(lastSwap.Used, lastSwap.Total).Total,
+                Power: initialPower));
+        }
+#endif
+
         while (!ct.IsCancellationRequested)
         {
             var curCfg = config?.Get();
             var panelReading = PanelReading;
             var asleep = IsDisplayAsleep();
             var delayMs = ComputeSampleDelayMs(panelReading, _statusBarActive, asleep, curCfg?.StatusBar);
+            if (_statusBarPopoverOpen && !asleep) delayMs = Math.Min(delayMs, 2_000);
             await WaitOrWakeAsync(delayMs, ct);
             // If woken immediately after a sample, wait briefly so CPU and network deltas stay well-conditioned.
             var sinceLast = Environment.TickCount64 - lastSampleAt;
@@ -256,6 +294,16 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             const double Gb = 1024d * 1024 * 1024;
             var gpus = Gpus.Compose(_nvidia, _lhmGpus, _osGpus);
 
+            MacPowerSnapshot? macPower = null;
+#if !WINDOWS
+            if (_macPower is not null)
+            {
+                var needPower = _statusBarPopoverOpen || !lowRes
+                    || (barActive && !asleep && bar?.ShowPower != false);
+                macPower = needPower ? _macPower.Sample() : _macPower.Latest;
+            }
+#endif
+
             PublishSample(new PcSnapshot(
                 Cpu: cpu is { } c ? Math.Round(c, 1) : null,
                 CpuTemp: _cpuTemp,
@@ -275,7 +323,8 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 CpuCoresPower: _cpuCoresPower,
                 SwapUsedGb: SwapGb(swapUsed, swapTotal).Used,
                 SwapTotalGb: SwapGb(swapUsed, swapTotal).Total,
-                Battery: panelReading || !lowRes ? PcBatteryIfShown() : null));
+                Battery: panelReading || !lowRes ? PcBatteryIfShown() : null,
+                Power: macPower));
         }
     }
 

@@ -66,6 +66,7 @@ public sealed class MacStatusBarTests
             ShowDisk = false,
             ShowMemory = false,
             ShowCpu = true,
+            ShowPower = false,
         });
         Assert.True(cpuOnly.ShowStats);
         Assert.Equal("", cpuOnly.NetUp);
@@ -73,6 +74,7 @@ public sealed class MacStatusBarTests
         Assert.Equal("", cpuOnly.SsdPct);
         Assert.Equal("", cpuOnly.MemPct);
         Assert.Equal("20%", cpuOnly.CpuPct);
+        Assert.Equal("", cpuOnly.PowerVal);
 
         var disabled = StatusBarFormatter.Format(snap, new StatusBarConfig { Enabled = false });
         Assert.False(disabled.ShowStats);
@@ -118,6 +120,7 @@ public sealed class MacStatusBarTests
         Assert.True(defaults.StatusBar.ShowDisk);
         Assert.True(defaults.StatusBar.ShowMemory);
         Assert.True(defaults.StatusBar.ShowCpu);
+        Assert.True(defaults.StatusBar.ShowPower);
         Assert.Equal(4, defaults.StatusBar.IntervalSec);
         Assert.True(defaults.StatusBar.LowResourceIdle);
     }
@@ -132,6 +135,7 @@ public sealed class MacStatusBarTests
             using var doc = JsonDocument.Parse(stream, new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
             var sb = doc.RootElement.GetProperty("statusBar");
             Assert.True(sb.GetProperty("enabled").GetBoolean());
+            Assert.True(sb.GetProperty("showPower").GetBoolean());
             Assert.True(sb.GetProperty("lowResourceIdle").GetBoolean());
             Assert.Equal(4, sb.GetProperty("intervalSec").GetInt32());
             Assert.True(doc.RootElement.GetProperty("display").GetProperty("aodWhenDisconnected").GetBoolean());

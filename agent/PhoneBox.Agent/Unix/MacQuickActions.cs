@@ -35,15 +35,25 @@ internal static class MacQuickActions
     internal delegate void SimpleCallback();
 
     [DllImport(Native)] internal static extern IntPtr phonebox_statusbar_create(IntPtr nsStatusItem, IntPtr nsContextMenu,
-        ActionCallback onAction, PopoverOpenCallback onPopoverOpen, SimpleCallback onOpenSettings);
+        ActionCallback onAction, PopoverOpenCallback onPopoverOpen, SimpleCallback onOpenSettings, SimpleCallback onEnergyScan);
     [DllImport(Native)] internal static extern void phonebox_statusbar_update_stats(IntPtr handle, int showStats, int phoneConnected,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string netUp,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string netDown,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string ssdPct,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string memPct,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string cpuPct,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string powerVal,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string powerLabel,
+        int isCharging,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string uptimeText,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string phoneStatus,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string detailLine);
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string detailLine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string powerFooter);
+    [DllImport(Native)] internal static extern void phonebox_statusbar_update_power_json(IntPtr handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string jsonUtf8);
+    [DllImport(Native)] internal static extern void phonebox_statusbar_update_energy_apps_async(IntPtr handle, int scanning,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? jsonUtf8);
+    [DllImport(Native)] internal static extern int phonebox_statusbar_is_power_tab_active(IntPtr handle);
     [DllImport(Native)] internal static extern void phonebox_statusbar_update_states(IntPtr handle, uint activeMask);
     [DllImport(Native)] internal static extern void phonebox_statusbar_update_states_async(IntPtr handle, uint activeMask);
     [DllImport(Native)] internal static extern int phonebox_statusbar_is_popover_open(IntPtr handle);

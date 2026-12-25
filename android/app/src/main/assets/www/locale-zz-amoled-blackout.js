@@ -17,12 +17,13 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "panel.amoledKeepHolding": "Keep holding…",
       "panel.exitApp": "Exit",
       "s.statusBar.title": "Menu bar stats & efficiency",
-      "s.statusBar.hint": "Share one lightweight telemetry loop between the Android panel and the macOS menu bar (Network ↑/↓, SSD, MEM, CPU) with 15 quick macOS controls in a single app.",
+      "s.statusBar.hint": "Share one lightweight telemetry loop between the Android panel and the macOS menu bar (Network ↑/↓, SSD, MEM, CPU, Power W) with 15 quick macOS controls, uptime, and live Power Flow in a single app.",
       "s.statusBar.enabled": "Show live stats in the macOS menu bar",
       "s.statusBar.showNetwork": "Network speed (↑ / ↓)",
       "s.statusBar.showDisk": "SSD usage (%)",
       "s.statusBar.showMemory": "Memory usage (%)",
       "s.statusBar.showCpu": "CPU usage (%)",
+      "s.statusBar.showPower": "Power usage (W)",
       "s.statusBar.intervalSec": "Stats refresh interval (seconds, higher uses less CPU)",
       "s.statusBar.lowResourceIdle": "Low-resource idle mode (pause GPU/SMC polling and slow background sampling when no phone is connected or the display is asleep)"
     }

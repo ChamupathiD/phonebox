@@ -1287,8 +1287,8 @@ public sealed class BridgeConfig
 }
 
 /// <summary>
-/// macOS menu bar live stats (Network ↑/↓, SSD %, MEM %, CPU %), quick-actions popover, and shared telemetry
-/// low-resource idle throttling (applies cross-platform to avoid unnecessary background CPU/GPU/SMC wakeups).
+/// macOS menu bar live stats (Network ↑/↓, SSD %, MEM %, CPU %, Power W), quick-actions + power popover,
+/// and shared telemetry low-resource idle throttling (applies cross-platform to avoid unnecessary background CPU/GPU/SMC wakeups).
 /// </summary>
 public sealed class StatusBarConfig
 {
@@ -1302,6 +1302,8 @@ public sealed class StatusBarConfig
     public bool ShowMemory { get; set; } = true;
     /// <summary>Show CPU usage percentage in the menu bar.</summary>
     public bool ShowCpu { get; set; } = true;
+    /// <summary>Show live Mac power usage in Watts (W) in the menu bar.</summary>
+    public bool ShowPower { get; set; } = true;
     /// <summary>Shared refresh interval in seconds for menu bar and low-resource telemetry (1–15; default 4).</summary>
     public int IntervalSec { get; set; } = 4;
     /// <summary>Throttle GPU/SMC/disk/sampling loops when no phone panel is reading or the host display is asleep.</summary>
@@ -1309,7 +1311,7 @@ public sealed class StatusBarConfig
 
     /// <summary>True when at least one menu bar metric column is enabled.</summary>
     [JsonIgnore]
-    public bool AnyMetricShown => Enabled && (ShowNetwork || ShowDisk || ShowMemory || ShowCpu);
+    public bool AnyMetricShown => Enabled && (ShowNetwork || ShowDisk || ShowMemory || ShowCpu || ShowPower);
 }
 
 /// <summary>

@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace PhoneBox.Agent;
 
@@ -49,6 +51,8 @@ internal static class MacMenuBar
     private static MacQuickActions.ActionCallback? _quickActionCb;
     private static MacQuickActions.PopoverOpenCallback? _popoverOpenCb;
     private static MacQuickActions.SimpleCallback? _openSettingsCb;
+    private static MacQuickActions.SimpleCallback? _energyScanCb;
+    private static readonly JsonSerializerOptions PowerJsonOpts = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static volatile bool _quitting;
     private static ILogger? _log;
     private static IntPtr _app, _menu, _handler, _statusBarCtrl;
@@ -172,12 +176,14 @@ internal static class MacMenuBar
                 _quickActionCb = actionId => Guard(() => MacQuickActions.Invoke(actionId, _statusBarCtrl, config, log));
                 _popoverOpenCb = () => Guard(() =>
                 {
+                    if (system is not null) system.StatusBarPopoverOpen = true;
                     Refresh(items, shown, failed);
                     MacQuickActions.RefreshStatesOnPopoverOpen(_statusBarCtrl, log);
-                    PushStats(_statusBarCtrl, system, config, adb);
+                    PushStats(_statusBarCtrl, system, config, adb, forcePowerDetail: true);
                 });
                 _openSettingsCb = () => _ = Task.Run(() => Guard(openSettings));
-                ctrl = _statusBarCtrl = MacQuickActions.phonebox_statusbar_create(item, menu, _quickActionCb, _popoverOpenCb, _openSettingsCb);
+                _energyScanCb = () => Guard(() => TriggerEnergyScan(_statusBarCtrl, system, log));
+                ctrl = _statusBarCtrl = MacQuickActions.phonebox_statusbar_create(item, menu, _quickActionCb, _popoverOpenCb, _openSettingsCb, _energyScanCb);
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
@@ -215,13 +221,14 @@ internal static class MacMenuBar
                     var now = Environment.TickCount64;
                     var asleep = MacSessionLock.IsDisplayAsleep();
                     var popoverOpen = ctrl != IntPtr.Zero && MacQuickActions.phonebox_statusbar_is_popover_open(ctrl) != 0;
+                    if (system is not null) system.StatusBarPopoverOpen = popoverOpen;
                     var barCfg = config?.Get().StatusBar;
                     var statsEveryMs = ComputeUiRefreshMs(asleep, popoverOpen, barCfg);
 
                     if (ctrl != IntPtr.Zero && !asleep && now - lastStatsAt >= statsEveryMs)
                     {
                         lastStatsAt = now;
-                        PushStats(ctrl, system, config, adb);
+                        PushStats(ctrl, system, config, adb, forcePowerDetail: popoverOpen && MacQuickActions.phonebox_statusbar_is_power_tab_active(ctrl) != 0);
                     }
                     // Refresh dropdown menu items lazily (every 15 s when awake, or immediately on popover open).
                     if (!asleep && now - lastMenuAt >= 15_000)
@@ -241,7 +248,11 @@ internal static class MacMenuBar
         }
         finally
         {
-            if (system is not null) system.StatusBarActive = false;
+            if (system is not null)
+            {
+                system.StatusBarPopoverOpen = false;
+                system.StatusBarActive = false;
+            }
             if (_statusBarCtrl != IntPtr.Zero)
             {
                 var c = _statusBarCtrl;
@@ -261,11 +272,17 @@ internal static class MacMenuBar
         return Math.Clamp(barCfg?.IntervalSec ?? 4, 1, 15) * 1000;
     }
 
-    private static void PushStats(IntPtr ctrl, SystemMonitor? system, ConfigStore? config, AdbReverse? adb)
+    private static void PushStats(IntPtr ctrl, SystemMonitor? system, ConfigStore? config, AdbReverse? adb, bool forcePowerDetail = false)
     {
         var barCfg = config?.Get().StatusBar ?? new StatusBarConfig();
-        // Use Snapshot() (NOT Read()) so the menu bar never wakes GPU/SMC loops when no phone is connected.
-        var reading = StatusBarFormatter.Format(system?.Snapshot(), barCfg);
+        // Use Snapshot() (NOT Read()) so the menu bar never wakes GPU/SMC temperature loops when no phone is connected.
+        var snap = system?.Snapshot();
+        var macPower = system?.MacPower;
+        var power = snap?.Power ?? macPower?.Latest;
+        if (forcePowerDetail && power is null && macPower is not null)
+            power = macPower.Sample();
+
+        var reading = StatusBarFormatter.Format(snap, barCfg, power);
         var via = adb is not null ? ApprovalStore.LinkVia(adb.Connected) : null;
         var phoneConnected = via is not null;
         var phoneStatus = PhoneTitle(via);
@@ -278,8 +295,93 @@ internal static class MacMenuBar
             reading.SsdPct,
             reading.MemPct,
             reading.CpuPct,
+            reading.PowerVal,
+            reading.PowerLabel,
+            reading.IsCharging ? 1 : 0,
+            reading.UptimeText,
             phoneStatus,
-            reading.DetailLine);
+            reading.DetailLine,
+            reading.PowerFooterLine);
+
+        if (forcePowerDetail && power is not null && macPower is not null)
+        {
+            var histSamples = macPower.HistorySnapshot()
+                .Select(h => Math.Round(h.IsCharging && h.SystemInW > 0 ? h.SystemInW : h.SystemLoadW, 2))
+                .ToArray();
+            var healthPoints = macPower.HealthHistory;
+            var healthTipLines = new List<string>
+            {
+                $"Full charge: {power.FullChargeMah} mAh",
+                $"Design capacity: {power.DesignMah} mAh",
+            };
+            if (healthPoints.Count > 0)
+            {
+                healthTipLines.Add("");
+                healthTipLines.Add("Daily health trend:");
+                foreach (var pt in healthPoints.TakeLast(7))
+                    healthTipLines.Add($"{pt.Date}: {pt.HealthPct.ToString("0.0", CultureInfo.InvariantCulture)}% ({pt.FullChargeMah} mAh, {pt.CycleCount} cyc)");
+            }
+
+            var payload = new
+            {
+                power.SystemLoadW,
+                power.SystemInW,
+                power.AdapterDrawW,
+                power.BatteryPowerW,
+                power.EfficiencyLossW,
+                power.ScreenPowerW,
+                power.ScreenPowerAvailable,
+                power.SocPowerW,
+                power.SocPowerAvailable,
+                power.IsCharging,
+                power.FullyCharged,
+                power.ExternalConnected,
+                power.BatteryPercent,
+                power.CurrentMah,
+                power.FullChargeMah,
+                power.DesignMah,
+                power.HealthPercent,
+                power.CycleCount,
+                power.DesignCycleCount,
+                power.BatteryTempC,
+                power.VoltageV,
+                power.AmperageA,
+                power.AdapterName,
+                power.AdapterDescription,
+                power.AdapterRatedW,
+                power.AdapterVoltageV,
+                power.AdapterAmperageA,
+                power.AdapterPowerTier,
+                power.AdapterIsWireless,
+                remainDuration = StatusBarFormatter.FormatDuration(power.TimeRemainingSec),
+                remainEta = StatusBarFormatter.FormatEta(power.TimeRemainingSec),
+                healthTrend = macPower.HealthTrendSummary,
+                healthTooltip = string.Join('\n', healthTipLines),
+                history = histSamples,
+            };
+            MacQuickActions.phonebox_statusbar_update_power_json(ctrl, JsonSerializer.Serialize(payload, PowerJsonOpts));
+        }
+    }
+
+    private static void TriggerEnergyScan(IntPtr ctrl, SystemMonitor? system, ILogger? log)
+    {
+        var macPower = system?.MacPower;
+        if (ctrl == IntPtr.Zero || macPower is null) return;
+        MacQuickActions.phonebox_statusbar_update_energy_apps_async(ctrl, 1, null);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var rows = await macPower.SampleTopEnergyAsync();
+                var json = JsonSerializer.Serialize(rows, PowerJsonOpts);
+                MacQuickActions.phonebox_statusbar_update_energy_apps_async(ctrl, 0, json);
+            }
+            catch (Exception ex)
+            {
+                log?.LogDebug(ex, "status bar: energy scan failed");
+                MacQuickActions.phonebox_statusbar_update_energy_apps_async(ctrl, 0, "[]");
+            }
+        });
     }
 
     /// <summary>Ends menu tracking on the main thread (the menu may be open); any thread may call it. A no-op with no menu open.</summary>
